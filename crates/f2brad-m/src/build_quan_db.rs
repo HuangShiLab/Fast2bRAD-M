@@ -7,7 +7,7 @@ use indicatif::ProgressBar;
 use needletail::parse_fastx_file;
 use std::fs::File;
 use std::hash::Hasher;
-use std::io::{BufRead, BufReader, BufWriter};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -227,21 +227,71 @@ fn merge_pre_digested_files(genomes: &[GenomeRecord], enzyme: &'static Enzyme, p
         Ok(())
     });
 
+    // Track genomes with no usable pre-digested file instead of silently
+    // dropping them: a missing file may be legitimate (no enzyme sites), so it
+    // is reported in missing_genomes.txt; a corrupt file is a hard error.
+    let missing: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let failed: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
     let pb = ProgressBar::new(genomes.len() as u64);
     genomes.par_iter().for_each_with(sender, |s, genome| {
         let genome_id = genome.gcf_id.split('.').take(2).collect::<Vec<_>>().join(".");
         let patterns = [format!("{}.{}.iibdb", genome_id, enzyme.name), format!("{}.{}.iibsp", genome.gcf_id, enzyme.name), format!("{}.{}.iibdb", genome.gcf_id, enzyme.name)];
+        let mut found = false;
         for pattern in &patterns {
             let test_path = pre_digested_dir.join(pattern);
             if test_path.exists() {
-                if let Ok(tasks) = process_file_content(&test_path, &genome.gcf_id) { s.send(tasks).expect("Failed"); }
+                found = true;
+                match process_file_content(&test_path, &genome.gcf_id) {
+                    Ok(tasks) => s.send(tasks).expect("Failed"),
+                    Err(e) => failed
+                        .lock()
+                        .expect("failed-poisoned")
+                        .push(format!("{} ({}): {}", genome.gcf_id, test_path.display(), e)),
+                }
                 break;
             }
+        }
+        if !found {
+            missing.lock().expect("missing-poisoned").push(genome.gcf_id.clone());
         }
         pb.inc(1);
     });
     pb.finish();
     writer_thread.join().unwrap()?;
+
+    report_missing_genomes(&missing.into_inner().expect("missing-poisoned"), output_file)?;
+    let failed = failed.into_inner().expect("failed-poisoned");
+    if !failed.is_empty() {
+        bail!(
+            "{} pre-digested file(s) failed to parse:\n  {}",
+            failed.len(),
+            failed.join("\n  ")
+        );
+    }
+    Ok(())
+}
+
+/// Write the list of genomes that had no usable tag source next to the output
+/// file, so a dropped genome is always auditable instead of silent.
+fn report_missing_genomes(missing: &[String], output_file: &Path) -> Result<()> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let dir = output_file.parent().unwrap_or_else(|| Path::new("."));
+    let list_path = dir.join("missing_genomes.txt");
+    let mut writer = BufWriter::new(
+        File::create(&list_path)
+            .with_context(|| format!("Failed to create {}", list_path.display()))?,
+    );
+    for gcf in missing {
+        writeln!(writer, "{}", gcf)?;
+    }
+    tracing::error!(
+        "{} genome(s) had no pre-digested file and contribute 0 tags; list written to {}",
+        missing.len(),
+        list_path.display()
+    );
     Ok(())
 }
 
@@ -396,4 +446,77 @@ fn build_database_for_level(
     tracing::info!("  Output database: {}", output_path.display());
     tracing::info!("  Contains unique tags for {} genomes", unique_genome_count.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// Write one valid zstd binary record stream with a single tag.
+    fn write_predigested(path: &Path) {
+        let file = File::create(path).unwrap();
+        let mut enc = zstd::Encoder::new(BufWriter::new(file), 3).unwrap();
+        io_utils::write_binary_record(&mut enc, 12345u64, "scaf1:7").unwrap();
+        enc.finish().unwrap();
+    }
+
+    #[test]
+    fn merge_reports_missing_predigested_genomes() {
+        let tmp = std::env::temp_dir().join("f2quan_merge_missing_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let pre_dir = tmp.join("pre");
+        std::fs::create_dir_all(&pre_dir).unwrap();
+        write_predigested(&pre_dir.join("GCF_000001.1.BcgI.iibdb"));
+
+        let genomes = vec![
+            GenomeRecord { gcf_id: "GCF_000001.1".into(), taxonomy: vec![] },
+            GenomeRecord { gcf_id: "GCF_000002.1".into(), taxonomy: vec![] },
+        ];
+        let enzyme = enzyme_by_name("BcgI").unwrap();
+        let out = tmp.join("BcgI.enzyme.iibdb");
+        merge_pre_digested_files(&genomes, enzyme, &pre_dir, &out).unwrap();
+
+        // The genome without a pre-digested file must be reported, not silently dropped.
+        let missing = tmp.join("missing_genomes.txt");
+        assert!(missing.exists(), "missing_genomes.txt was not written");
+        let content = std::fs::read_to_string(&missing).unwrap();
+        assert!(content.contains("GCF_000002.1"), "missing list lacks GCF_000002.1");
+        assert!(!content.contains("GCF_000001.1"), "present genome wrongly listed as missing");
+
+        // The merged output must still contain the present genome's tag.
+        let mut reader = io_utils::open_binary_reader(&out).unwrap();
+        let mut buf = String::new();
+        let mut n = 0;
+        while let Some(hash) = reader.next_record_reuse(&mut buf).unwrap() {
+            assert_eq!(hash, 12345u64);
+            n += 1;
+        }
+        assert_eq!(n, 1);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn merge_fails_loudly_on_corrupt_predigested_file() {
+        let tmp = std::env::temp_dir().join("f2quan_merge_corrupt_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let pre_dir = tmp.join("pre");
+        std::fs::create_dir_all(&pre_dir).unwrap();
+        // A corrupt "binary" file: not a valid zstd/gzip stream.
+        let mut f = File::create(pre_dir.join("GCF_000009.1.BcgI.iibdb")).unwrap();
+        f.write_all(b"\x00\x01\x02 not a real stream").unwrap();
+        drop(f);
+
+        let genomes = vec![GenomeRecord { gcf_id: "GCF_000009.1".into(), taxonomy: vec![] }];
+        let enzyme = enzyme_by_name("BcgI").unwrap();
+        let out = tmp.join("BcgI.enzyme.iibdb");
+        let result = merge_pre_digested_files(&genomes, enzyme, &pre_dir, &out);
+        let err = result.expect_err("corrupt pre-digested file must not be silently swallowed");
+        assert!(format!("{err}").contains("GCF_000009.1"), "error should name the genome: {err}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

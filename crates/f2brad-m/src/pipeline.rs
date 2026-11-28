@@ -121,6 +121,29 @@ pub struct PipelineArgs {
     /// If provided, pipeline automatically runs functional prediction after merge
     #[arg(long = "ko-mapping")]
     pub ko_mapping: Option<PathBuf>,
+
+    // --- Meta2bMap confidence layer options ---
+    /// Add Meta2bMap nearest-reference/ANI confidence (yes/no)
+    #[arg(long = "confidence", default_value = "no")]
+    pub confidence: String,
+    /// Minimum adjusted ANI for confidence calls
+    #[arg(long = "confidence-min-ani", default_value_t = 90.0)]
+    pub confidence_minimum_ani: f64,
+    /// ANI at or above which a confidence call is marked pass
+    #[arg(long = "confidence-warning-ani", default_value_t = 98.0)]
+    pub confidence_warning_ani: f64,
+    /// Maximum Meta2bMap Hamming mismatch (0 or 1)
+    #[arg(long = "confidence-mismatch", default_value_t = 0)]
+    pub confidence_mismatch: usize,
+    /// Minimum shared tags for confidence calls
+    #[arg(long = "confidence-min-shared-tags", default_value_t = 100)]
+    pub confidence_min_shared_tags: usize,
+    /// Minimum matched tags for confidence calls
+    #[arg(long = "confidence-min-tags-genome", default_value_t = 50)]
+    pub confidence_min_tags_genome: usize,
+    /// Meta2bMap G-score threshold
+    #[arg(long = "confidence-gscore", default_value_t = 10.0)]
+    pub confidence_gscore: f64,
 }
 
 pub fn run(args: PipelineArgs) -> Result<()> {
@@ -265,7 +288,7 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     // ======================================================
     // Logic change: Database construction requires taxonomy information.
     // Prefer --taxonomy; fall back to --list if not provided (assuming the same file contains taxonomy information)
-    let effective_taxonomy_list = args.taxonomy.or(args.genome_list.clone());
+    let effective_taxonomy_list = args.taxonomy.clone().or(args.genome_list.clone());
 
     let qual_db_dir = if let Some(db) = args.database_dir.as_ref() {
         db.clone()
@@ -395,11 +418,14 @@ pub fn run(args: PipelineArgs) -> Result<()> {
             let classify_file = sample_db_dir.join("abfh_classify_with_speciename.txt.gz");
             if !classify_file.exists() {
                 std::fs::copy(&sample_sdb_list, sample_db_dir.join("abfh_classify_with_speciename.txt"))?;
-                Command::new("gzip")
+                let gzip_status = Command::new("gzip")
                     .arg("-f")
                     .arg(sample_db_dir.join("abfh_classify_with_speciename.txt"))
                     .status()
-                    .context("Failed to compress taxonomy file")?;
+                    .context("Failed to launch gzip for taxonomy file")?;
+                if !gzip_status.success() {
+                    bail!("gzip failed on taxonomy file with {gzip_status}");
+                }
             }
 
             let quan_args = build_quan_db::BuildQuanDbArgs {
@@ -502,6 +528,46 @@ pub fn run(args: PipelineArgs) -> Result<()> {
                 std::fs::write(&predict_done_marker, b"ok")?;
             } else {
                 tracing::info!("resume=on: skipping functional prediction (already done)");
+            }
+        }
+    }
+
+    // Optional Meta2bMap confidence/reference layer. It runs as a child stage so the
+    // Meta2bMap rayon pool cannot conflict with the pipeline's global pool.
+    if args.confidence.eq_ignore_ascii_case("yes") {
+        if args.mode == "db-only" {
+            bail!("--confidence yes requires sample mode; db-only has no reads");
+        }
+        let genome_list = args.genome_list.as_ref()
+            .or(args.taxonomy.as_ref())
+            .context("--confidence yes requires --genome-list (or --taxonomy) with FASTA paths")?;
+        let samples = args.samples.as_ref()
+            .context("--confidence yes requires --samples")?;
+        let confidence_dir = args.outdir.join("06_confidence");
+        let done = confidence_dir.join(".done");
+        if resume && done.exists() {
+            tracing::info!("resume=on: skipping confidence layer (already done)");
+        } else {
+            tracing::info!("\n===== Optional: Meta2bMap confidence/reference layer =====");
+            let exe = std::env::current_exe().context("Failed to locate fast2bRAD-M executable")?;
+            let status = std::process::Command::new(exe)
+                .arg("confidence")
+                .arg("--genome-list").arg(genome_list)
+                .arg("--samples").arg(samples)
+                .arg("--outdir").arg(&confidence_dir)
+                .arg("--enzyme").arg(&args.site)
+                .arg("--threads").arg(args.threads.unwrap_or(1).to_string())
+                .arg("--minimum-ani").arg(args.confidence_minimum_ani.to_string())
+                .arg("--warning-ani").arg(args.confidence_warning_ani.to_string())
+                .arg("--mismatch").arg(args.confidence_mismatch.to_string())
+                .arg("--min-shared-tags").arg(args.confidence_min_shared_tags.to_string())
+                .arg("--min-tags-genome").arg(args.confidence_min_tags_genome.to_string())
+                .arg("--gscore").arg(args.confidence_gscore.to_string())
+                .arg("--overwrite")
+                .status()
+                .context("Failed to launch confidence layer")?;
+            if !status.success() {
+                bail!("confidence layer failed with {status}");
             }
         }
     }

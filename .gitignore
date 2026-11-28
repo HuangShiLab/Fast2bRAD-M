@@ -13,3 +13,6 @@ Fast2bM_paper/
 
 # macOS
 .DS_Store
+
+# graphify tool output (local analysis cache)
+graphify-out/

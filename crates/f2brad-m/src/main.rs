@@ -1,5 +1,6 @@
 mod build_qual_db;
 mod build_quan_db;
+mod confidence;
 mod dedup_db;
 mod find_genome;
 mod inspect;
@@ -57,6 +58,9 @@ enum Commands {
 
     /// One-command pipeline: extract → build-db → quantify → merge → predict
     Pipeline(pipeline::PipelineArgs),
+
+    /// Meta2bMap confidence layer: nearest-reference identity, ANI, and tag-site breadth
+    Confidence(confidence::ConfidenceArgs),
 }
 
 fn main() -> Result<()> {
@@ -81,5 +85,6 @@ fn main() -> Result<()> {
         Commands::Inspect(args) => inspect::run(args),
         Commands::Predict(args) => predict::run(args),
         Commands::Pipeline(args) => pipeline::run(args),
+        Commands::Confidence(args) => confidence::run(args),
     }
 }

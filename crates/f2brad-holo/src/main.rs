@@ -17,7 +17,7 @@ use f2brad_core::enzymes::{Enzyme, enzyme_by_id, enzyme_by_name};
 use f2brad_core::extract::Hash;
 use f2brad_core::io_utils::{open_compact_reader, write_sample_tag_header};
 use f2brad_host::genotype::{
-    add_match_to_pileup, canonicalize, extract_matches, load_host_db, write_bimbam, write_vcf,
+    add_match_to_pileup, extract_matches, load_host_db, write_bimbam, write_vcf,
     HostDb, Pileup, ReadMatch,
 };
 
@@ -502,8 +502,9 @@ mod classify {
             if seq.is_empty() {
                 continue;
             }
-            let canonical = canonicalize(seq);
-            let hash = canonical_hash(&canonical);
+            // canonical_hash canonicalizes internally; uppercase first so the
+            // hash matches the uppercase convention used for reads and DBs.
+            let hash = canonical_hash(&seq.to_ascii_uppercase());
             mask.insert(hash);
         }
         Ok(mask)
@@ -555,16 +556,26 @@ mod classify {
             .with_context(|| format!("Failed to open reads: {}", path.display()))?;
 
         let mut fragment_hashes: HashSet<Hash> = HashSet::new();
+        let mut best_host: HashMap<usize, ReadMatch> = HashMap::new();
         while let Some(record) = reader.next() {
             let record = record.with_context(|| format!("Failed to read record from {}", path.display()))?;
             let seq = record.seq();
             let qual = record.qual();
+            // Uppercase once per read; host extraction and microbial hashing both
+            // require uppercase input.
+            let seq_upper = seq.to_ascii_uppercase();
             fragment_hashes.clear();
+            best_host.clear();
             let fragment_tags = classify_fragment(
-                seq.as_ref(), qual, enzyme, host_db, gcf_table, hash_to_gcfs,
-                microbe_mask, taxonomy, tax_level_idx, max_mismatch, min_qual, pileup,
-                gcf_counts, taxon_counts, &mut fragment_hashes,
+                &seq_upper, qual, enzyme, host_db, gcf_table, hash_to_gcfs,
+                microbe_mask, taxonomy, tax_level_idx, max_mismatch,
+                gcf_counts, taxon_counts, &mut fragment_hashes, &mut best_host,
             )?;
+            // Single-end: one read per fragment, so the per-fragment host dedup
+            // drains immediately.
+            for m in best_host.values() {
+                add_match_to_pileup(m, min_qual, host_db, pileup);
+            }
             for hash in &fragment_hashes {
                 iibsp.write_all(&hash.to_le_bytes())?;
             }
@@ -601,6 +612,7 @@ mod classify {
 
         let mut n_pairs = 0usize;
         let mut fragment_hashes: HashSet<Hash> = HashSet::new();
+        let mut best_host: HashMap<usize, ReadMatch> = HashMap::new();
         loop {
             let rec1 = reader1.next();
             let rec2 = reader2.next();
@@ -611,16 +623,28 @@ mod classify {
                     let r2 = r2.with_context(|| format!("Failed to read record from {}", path2.display()))?;
 
                     fragment_hashes.clear();
+                    best_host.clear();
+                    // Uppercase once per mate; both host extraction and microbial
+                    // hashing require uppercase input.
+                    let seq1_upper = r1.seq().to_ascii_uppercase();
+                    let seq2_upper = r2.seq().to_ascii_uppercase();
                     let t1 = classify_fragment(
-                        r1.seq().as_ref(), r1.qual(), enzyme, host_db, gcf_table,
+                        &seq1_upper, r1.qual(), enzyme, host_db, gcf_table,
                         hash_to_gcfs, microbe_mask, taxonomy, tax_level_idx, max_mismatch,
-                        min_qual, pileup, gcf_counts, taxon_counts, &mut fragment_hashes,
+                        gcf_counts, taxon_counts, &mut fragment_hashes, &mut best_host,
                     )?;
                     let t2 = classify_fragment(
-                        r2.seq().as_ref(), r2.qual(), enzyme, host_db, gcf_table,
+                        &seq2_upper, r2.qual(), enzyme, host_db, gcf_table,
                         hash_to_gcfs, microbe_mask, taxonomy, tax_level_idx, max_mismatch,
-                        min_qual, pileup, gcf_counts, taxon_counts, &mut fragment_hashes,
+                        gcf_counts, taxon_counts, &mut fragment_hashes, &mut best_host,
                     )?;
+                    // Host tags are merged across both mates of a fragment
+                    // (keeping the fewest mismatches per locus) before entering
+                    // the pileup, so a tag seen on R1 and R2 is counted once —
+                    // same contract as `f2brad-host genotype` paired mode.
+                    for m in best_host.values() {
+                        add_match_to_pileup(m, min_qual, host_db, pileup);
+                    }
                     for hash in &fragment_hashes {
                         iibsp.write_all(&hash.to_le_bytes())?;
                     }
@@ -648,7 +672,7 @@ mod classify {
     }
 
     fn classify_fragment(
-        seq: &[u8],
+        seq: &[u8], // must be uppercase; callers uppercase once per read
         qual: Option<&[u8]>,
         enzyme: &f2brad_core::enzymes::Enzyme,
         host_db: &HostDb,
@@ -658,23 +682,23 @@ mod classify {
         taxonomy: Option<&HashMap<String, Vec<String>>>,
         tax_level_idx: usize,
         max_mismatch: usize,
-        min_qual: u8,
-        pileup: &mut Pileup,
         gcf_counts: &mut HashMap<u32, usize>,
         taxon_counts: &mut HashMap<String, usize>,
         fragment_hashes: &mut HashSet<Hash>,
+        best_host: &mut HashMap<usize, ReadMatch>,
     ) -> Result<FragmentTags> {
         use f2brad_core::extract::canonical_hash;
 
         let mut is_host = false;
         let mut is_microbe = false;
 
-        // Host matches: use genotype.rs extraction, then add best match per locus to pileup.
+        // Host matches: extract, then accumulate the best match per locus into
+        // `best_host`. The caller drains the map into the pileup once per
+        // fragment, so a tag observed on both mates is counted only once.
         let host_matches = extract_matches(seq, qual, enzyme, host_db, max_mismatch);
         if !host_matches.is_empty() {
             is_host = true;
         }
-        let mut best_host: HashMap<usize, ReadMatch> = HashMap::new();
         for m in host_matches {
             best_host
                 .entry(m.locus_idx)
@@ -685,16 +709,14 @@ mod classify {
                 })
                 .or_insert(m);
         }
-        for m in best_host.values() {
-            add_match_to_pileup(m, min_qual, host_db, pileup);
-        }
 
         // Microbial matches: collect observed hashes, deduplicate per fragment, count once.
+        // canonical_hash canonicalizes internally (stack buffer), so no per-tag
+        // heap allocation is needed here.
         let tags = enzyme.find_all_tags(seq);
         for (offset, len) in tags {
             let tag_seq = &seq[offset..offset + len];
-            let canonical = canonicalize(tag_seq);
-            let hash = canonical_hash(&canonical);
+            let hash = canonical_hash(tag_seq);
             if microbe_mask.map_or(false, |m| m.contains(&hash)) {
                 continue;
             }

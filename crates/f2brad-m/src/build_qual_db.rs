@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::hash::Hasher;
 use std::sync::mpsc;
 use std::thread;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::Args;
 // Remove flate2 imports
 // use flate2::write::GzEncoder;
@@ -247,22 +247,72 @@ fn merge_pre_digested_files(genomes: &[GenomeRecord], enzyme: &'static Enzyme, p
         Ok(())
     });
 
+    // Track genomes with no usable pre-digested file instead of silently
+    // dropping them: a missing file may be legitimate (no enzyme sites), so it
+    // is reported in missing_genomes.txt; a corrupt file is a hard error.
+    let missing: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let failed: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
     let pb = ProgressBar::new(genomes.len() as u64);
     genomes.par_iter().for_each_with(sender, |s, genome| {
         let genome_id = genome.gcf_id.split('.').take(2).collect::<Vec<_>>().join(".");
         // Retain compatibility: check for .iibdb first
         let patterns = [format!("{}.{}.iibdb", genome_id, enzyme.name), format!("{}.{}.iibdb", genome.gcf_id, enzyme.name), format!("{}.{}.iibsp", genome_id, enzyme.name)];
+        let mut found = false;
         for pattern in &patterns {
             let test_path = pre_digested_dir.join(pattern);
             if test_path.exists() {
-                if let Ok(tasks) = read_binary_content(&test_path, &genome.gcf_id) { s.send(tasks).expect("Failed to send tasks"); }
+                found = true;
+                match read_binary_content(&test_path, &genome.gcf_id) {
+                    Ok(tasks) => s.send(tasks).expect("Failed to send tasks"),
+                    Err(e) => failed
+                        .lock()
+                        .expect("failed-poisoned")
+                        .push(format!("{} ({}): {}", genome.gcf_id, test_path.display(), e)),
+                }
                 break;
             }
+        }
+        if !found {
+            missing.lock().expect("missing-poisoned").push(genome.gcf_id.clone());
         }
         pb.inc(1);
     });
     pb.finish();
     writer_thread.join().unwrap()?;
+
+    report_missing_genomes(&missing.into_inner().expect("missing-poisoned"), output_file)?;
+    let failed = failed.into_inner().expect("failed-poisoned");
+    if !failed.is_empty() {
+        bail!(
+            "{} pre-digested file(s) failed to parse:\n  {}",
+            failed.len(),
+            failed.join("\n  ")
+        );
+    }
+    Ok(())
+}
+
+/// Write the list of genomes that had no usable tag source next to the output
+/// file, so a dropped genome is always auditable instead of silent.
+fn report_missing_genomes(missing: &[String], output_file: &Path) -> Result<()> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let dir = output_file.parent().unwrap_or_else(|| Path::new("."));
+    let list_path = dir.join("missing_genomes.txt");
+    let mut writer = BufWriter::new(
+        File::create(&list_path)
+            .with_context(|| format!("Failed to create {}", list_path.display()))?,
+    );
+    for gcf in missing {
+        writeln!(writer, "{}", gcf)?;
+    }
+    tracing::error!(
+        "{} genome(s) had no usable tag source and contribute 0 tags; list written to {}",
+        missing.len(),
+        list_path.display()
+    );
     Ok(())
 }
 
@@ -295,36 +345,81 @@ fn digest_genomes(genomes: &[GenomeRecord], enzyme: &'static Enzyme, output_file
         Ok(())
     });
 
+    // Track genomes that contribute no tags instead of silently dropping them:
+    // a missing path is reported in missing_genomes.txt; a present-but-unreadable
+    // FASTA (or one with parse errors) is a hard error — a database built from
+    // corrupt genomes is a correctness hazard, not a warning.
+    let missing: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let failed: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
     let pb = ProgressBar::new(genomes.len() as u64);
     genomes.par_iter().for_each_with(sender, |s, genome| {
-        if let Some(genome_path) = &genome.genome_path {
-            if genome_path.exists() {
-                let mut tasks = Vec::new();
-                let mut tag_index = 0usize;
-                if let Ok(mut reader) = parse_fastx_file(genome_path) {
-                    while let Some(record) = reader.next() {
-                        if let Ok(record) = record {
-                             let seq_id = std::str::from_utf8(record.id()).unwrap_or("seq").split_whitespace().next().unwrap_or("seq").to_string();
-                            let mut sequence = record.seq().to_vec();
-                            sequence.make_ascii_uppercase();
-                            let positions = enzyme.find_all_tags(&sequence);
-                            for (pos, len) in positions {
-                                tag_index += 1;
-                                let tag_seq = &sequence[pos..pos + len];
-                                let hash_val = canonical_hash(tag_seq);
-                                let id_str = format!("{}|{}|{}|{}|0|-", genome.gcf_id, tag_index, seq_id, pos + 1);
-                                tasks.push(WriteTask { hash: hash_val, id: id_str });
+        match &genome.genome_path {
+            Some(genome_path) if genome_path.exists() => {
+                match parse_fastx_file(genome_path) {
+                    Ok(mut reader) => {
+                        let mut tasks = Vec::new();
+                        let mut tag_index = 0usize;
+                        let mut record_errors = 0usize;
+                        let mut first_error: Option<String> = None;
+                        while let Some(record) = reader.next() {
+                            match record {
+                                Ok(record) => {
+                                    let seq_id = std::str::from_utf8(record.id()).unwrap_or("seq").split_whitespace().next().unwrap_or("seq").to_string();
+                                    let mut sequence = record.seq().to_vec();
+                                    sequence.make_ascii_uppercase();
+                                    let positions = enzyme.find_all_tags(&sequence);
+                                    for (pos, len) in positions {
+                                        tag_index += 1;
+                                        let tag_seq = &sequence[pos..pos + len];
+                                        let hash_val = canonical_hash(tag_seq);
+                                        let id_str = format!("{}|{}|{}|{}|0|-", genome.gcf_id, tag_index, seq_id, pos + 1);
+                                        tasks.push(WriteTask { hash: hash_val, id: id_str });
+                                    }
+                                }
+                                Err(e) => {
+                                    record_errors += 1;
+                                    if first_error.is_none() {
+                                        first_error = Some(format!("{}", e));
+                                    }
+                                }
                             }
                         }
+                        if record_errors > 0 {
+                            failed.lock().expect("failed-poisoned").push(format!(
+                                "{} ({}): {} record(s) failed to parse, first: {}",
+                                genome.gcf_id,
+                                genome_path.display(),
+                                record_errors,
+                                first_error.unwrap_or_default()
+                            ));
+                        }
+                        if !tasks.is_empty() { s.send(tasks).expect("Failed to send digest tasks"); }
                     }
+                    Err(e) => failed.lock().expect("failed-poisoned").push(format!(
+                        "{} ({}): {}",
+                        genome.gcf_id,
+                        genome_path.display(),
+                        e
+                    )),
                 }
-                if !tasks.is_empty() { s.send(tasks).expect("Failed to send digest tasks"); }
             }
+            _ => missing.lock().expect("missing-poisoned").push(genome.gcf_id.clone()),
         }
         pb.inc(1);
     });
     pb.finish();
     writer_thread.join().unwrap()?;
+
+    report_missing_genomes(&missing.into_inner().expect("missing-poisoned"), output_file)?;
+    let failed = failed.into_inner().expect("failed-poisoned");
+    if !failed.is_empty() {
+        bail!(
+            "{} genome(s) failed to digest:\n  {}",
+            failed.len(),
+            failed.join("\n  ")
+        );
+    }
     Ok(())
 }
 
@@ -438,4 +533,72 @@ fn build_database_for_level(
     tracing::info!("  Output database: {}", output_path.display());
     tracing::info!("  Contains unique tags for {} genomes", unique_genome_count.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    const BCGI_TAG: &str = "ACGTACGTAC" /* flank */ ;
+
+    fn bcgi_site_seq() -> String {
+        // [ACGT]{10}CGA[ACGT]{6}TGC[ACGT]{10} — one complete BcgI tag.
+        format!("{}CGAACGTACTGC{}", BCGI_TAG, "TGCTGCTGCT")
+    }
+
+    #[test]
+    fn digest_fails_loudly_on_unreadable_genome() {
+        let tmp = std::env::temp_dir().join("f2qual_digest_corrupt_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let good = tmp.join("good.fna");
+        let mut f = File::create(&good).unwrap();
+        writeln!(f, ">c1\n{}", bcgi_site_seq()).unwrap();
+        drop(f);
+        let bad = tmp.join("bad.fna");
+        let mut f = File::create(&bad).unwrap();
+        f.write_all(b"\x00\x01\x02 not a fasta").unwrap();
+        drop(f);
+
+        let genomes = vec![
+            GenomeRecord { gcf_id: "GCF_good.1".into(), taxonomy: vec!["d__Bacteria".into()], genome_path: Some(good) },
+            GenomeRecord { gcf_id: "GCF_bad.1".into(), taxonomy: vec!["d__Bacteria".into()], genome_path: Some(bad) },
+        ];
+        let enzyme = enzyme_by_name("BcgI").unwrap();
+        let out = tmp.join("BcgI.enzyme.iibdb");
+        let result = digest_genomes(&genomes, enzyme, &out);
+        let err = result.expect_err("corrupt genome FASTA must not be silently digested as 0 tags");
+        assert!(format!("{err}").contains("GCF_bad.1"), "error should name the genome: {err}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn digest_reports_genomes_with_missing_paths() {
+        let tmp = std::env::temp_dir().join("f2qual_digest_missing_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let good = tmp.join("good.fna");
+        let mut f = File::create(&good).unwrap();
+        writeln!(f, ">c1\n{}", bcgi_site_seq()).unwrap();
+        drop(f);
+
+        let genomes = vec![
+            GenomeRecord { gcf_id: "GCF_good.1".into(), taxonomy: vec!["d__Bacteria".into()], genome_path: Some(good) },
+            GenomeRecord { gcf_id: "GCF_gone.1".into(), taxonomy: vec!["d__Bacteria".into()], genome_path: Some(tmp.join("gone.fna")) },
+        ];
+        let enzyme = enzyme_by_name("BcgI").unwrap();
+        let out = tmp.join("BcgI.enzyme.iibdb");
+        digest_genomes(&genomes, enzyme, &out).unwrap();
+
+        let missing = tmp.join("missing_genomes.txt");
+        assert!(missing.exists(), "missing_genomes.txt was not written");
+        let content = std::fs::read_to_string(&missing).unwrap();
+        assert!(content.contains("GCF_gone.1"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

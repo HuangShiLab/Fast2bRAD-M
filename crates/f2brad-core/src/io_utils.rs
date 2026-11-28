@@ -114,6 +114,8 @@ pub fn looks_like_path(s: &str) -> bool {
         || s.ends_with(".fasta")
         || s.ends_with(".ffn")
         || s.ends_with(".frn")
+        || s.ends_with(".fq")
+        || s.ends_with(".fastq")
 }
 
 /// Per-genome digest statistics (`-t 1`). Deliberately does *not* carry a

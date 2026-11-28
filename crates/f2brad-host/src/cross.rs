@@ -57,7 +57,11 @@ struct CollisionRecord {
 #[derive(Debug, Default, Clone)]
 struct GenomeResult {
     total_tags: usize,
-    unique_tags: HashSet<Vec<u8>>,
+    /// Identity of unique microbial tags, stored as canonical hashes rather than
+    /// sequences: at GTDB scale (~1e9 unique tags) a HashSet<Vec<u8>> costs tens
+    /// of GB in heap overhead, while u64 costs ~8 B per entry. Hash collisions
+    /// are negligible for this summary statistic (~0.03 expected at 1e9 tags).
+    unique_tags: HashSet<Hash>,
     collisions: Vec<CollisionRecord>,
 }
 
@@ -301,7 +305,7 @@ fn process_microbial_genome(
             let tag_seq = &seq_bytes[offset..offset + len];
             let canonical = canonicalize(tag_seq);
             out.total_tags += 1;
-            out.unique_tags.insert(canonical.clone());
+            out.unique_tags.insert(f2brad_core::extract::canonical_hash(&canonical));
             if let Some((distance, human_hash)) = index.find_collision(&canonical, max_mismatch) {
                 out.collisions.push(CollisionRecord {
                     species: species.to_string(),
@@ -413,4 +417,52 @@ impl HumanTagIndex {
 
 fn hamming_distance(a: &[u8], b: &[u8]) -> usize {
     a.iter().zip(b.iter()).filter(|(x, y)| x != y).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as IoWrite;
+
+    fn bcgi_tag() -> Vec<u8> {
+        // [ACGT]{10}CGA[ACGT]{6}TGC[ACGT]{10} — one complete 32 bp BcgI tag.
+        b"ACGTACGTACCGAACGTACTGCTGCTGCTGCT".to_vec()
+    }
+
+    fn human_index(max_mismatch: usize) -> HumanTagIndex {
+        // A human tag far from any test tag (all-C), so no collisions occur.
+        let canonical = vec![b'C'; 32];
+        let tag = HumanTag {
+            hash: f2brad_core::extract::canonical_hash(&canonical),
+            canonical,
+        };
+        HumanTagIndex::new(&[tag], max_mismatch)
+    }
+
+    #[test]
+    fn microbial_unique_tags_dedup_by_hash_across_genomes() {
+        let tmp = std::env::temp_dir().join("f2cross_dedup_test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Two genomes carrying the exact same tag twice each.
+        let tag = bcgi_tag();
+        for name in ["g1.fna", "g2.fna"] {
+            let mut f = File::create(tmp.join(name)).unwrap();
+            writeln!(f, ">c1\n{}{}", String::from_utf8_lossy(&tag), String::from_utf8_lossy(&tag)).unwrap();
+        }
+        let enzyme = enzyme_by_name("BcgI").unwrap();
+        let index = human_index(2);
+
+        let mut acc = GenomeResult::default();
+        for name in ["g1.fna", "g2.fna"] {
+            let path = tmp.join(name);
+            process_microbial_genome("sp", &path, &index, 2, enzyme, &mut acc);
+        }
+
+        assert_eq!(acc.total_tags, 4, "4 tag occurrences across 2 genomes");
+        assert_eq!(acc.unique_tags.len(), 1, "identical tags must dedup to 1 unique entry");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
