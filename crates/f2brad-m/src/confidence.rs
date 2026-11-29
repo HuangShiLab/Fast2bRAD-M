@@ -103,20 +103,18 @@ impl ConfidenceCall {
         presence_depth: f64,
         presence_tags: usize,
     ) -> &'static str {
-        if self.estimated_ani >= warning_ani {
-            if self.breadth < presence_breadth {
-                "low_breadth"
-            } else if self.effective_coverage < presence_depth {
-                "low_depth"
-            } else if self.common_tags < presence_tags {
-                "low_tag_support"
-            } else {
-                "pass"
-            }
-        } else if self.estimated_ani >= reduced_floor {
+        if self.estimated_ani < reduced_floor {
+            "low_ani"
+        } else if self.breadth < presence_breadth {
+            "low_breadth"
+        } else if self.effective_coverage < presence_depth {
+            "low_depth"
+        } else if self.common_tags < presence_tags {
+            "low_tag_support"
+        } else if self.estimated_ani < warning_ani {
             "reduced_ani"
         } else {
-            "low_ani"
+            "pass"
         }
     }
 }
@@ -694,8 +692,8 @@ mod tests {
             estimated_ani: 96.0,
             taxonomic_abundance: 1.0,
             sequence_abundance: 1.0,
-            common_tags: 1,
-            total_tags: 1,
+            common_tags: 100,
+            total_tags: 100,
             effective_coverage: 1.0,
             breadth: 1.0,
             gap_cv: "NA".into(),
