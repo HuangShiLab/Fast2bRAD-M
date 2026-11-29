@@ -53,6 +53,18 @@ pub struct ConfidenceArgs {
     #[arg(long = "gscore", default_value_t = 10.0)]
     pub gscore: f64,
 
+    /// Minimum fraction of expected reference tag sites for a breadth-pass call
+    #[arg(long = "presence-breadth", default_value_t = 0.5)]
+    pub presence_breadth: f64,
+
+    /// Minimum effective per-tag coverage for a depth-pass call
+    #[arg(long = "presence-depth", default_value_t = 1.0)]
+    pub presence_depth: f64,
+
+    /// Minimum shared tags for a tag-support-pass call
+    #[arg(long = "presence-tags", default_value_t = 50)]
+    pub presence_tags: usize,
+
     /// Rerun even if output/.done exists
     #[arg(long = "overwrite")]
     pub overwrite: bool,
@@ -80,12 +92,27 @@ struct ConfidenceCall {
 }
 
 impl ConfidenceCall {
-    /// Three-way confidence label: `pass` at/above `warning_ani`, `low_ani`
-    /// below `reduced_floor` (the reporting floor, i.e. --minimum-ani), and
-    /// `reduced_ani` in between.
-    fn warning_class(&self, warning_ani: f64, reduced_floor: f64) -> &'static str {
+    /// Evidence-aware confidence label. ANI remains the identity axis, while
+    /// breadth, depth, and tag support prevent a local match from being labeled
+    /// as a full-genome presence call.
+    fn confidence_class(
+        &self,
+        warning_ani: f64,
+        reduced_floor: f64,
+        presence_breadth: f64,
+        presence_depth: f64,
+        presence_tags: usize,
+    ) -> &'static str {
         if self.estimated_ani >= warning_ani {
-            "pass"
+            if self.breadth < presence_breadth {
+                "low_breadth"
+            } else if self.effective_coverage < presence_depth {
+                "low_depth"
+            } else if self.common_tags < presence_tags {
+                "low_tag_support"
+            } else {
+                "pass"
+            }
         } else if self.estimated_ani >= reduced_floor {
             "reduced_ani"
         } else {
@@ -382,6 +409,9 @@ fn write_canonical_output(
     calls: &[ConfidenceCall],
     warning_ani: f64,
     reduced_floor: f64,
+    presence_breadth: f64,
+    presence_depth: f64,
+    presence_tags: usize,
 ) -> Result<usize> {
     let mut writer = BufWriter::new(
         File::create(path).with_context(|| format!("Failed to create {}", path.display()))?,
@@ -411,7 +441,13 @@ fn write_canonical_output(
             call.breadth,
             call.gap_cv,
             call.max_gap_pct,
-            call.warning_class(warning_ani, reduced_floor)
+            call.confidence_class(
+                warning_ani,
+                reduced_floor,
+                presence_breadth,
+                presence_depth,
+                presence_tags,
+            )
         )?;
     }
     writer.flush()?;
@@ -444,6 +480,12 @@ fn invoke_stage(args: &ConfidenceArgs, stage: &str) -> Result<()> {
         .arg(args.min_tags_genome.to_string())
         .arg("--gscore")
         .arg(args.gscore.to_string())
+        .arg("--presence-breadth")
+        .arg(args.presence_breadth.to_string())
+        .arg("--presence-depth")
+        .arg(args.presence_depth.to_string())
+        .arg("--presence-tags")
+        .arg(args.presence_tags.to_string())
         .arg("--stage")
         .arg(stage);
     // Propagate --overwrite only when the user asked for it; otherwise the
@@ -555,7 +597,15 @@ fn finish_profile(args: &ConfidenceArgs) -> Result<()> {
     meta2bmap::contain::profile(profile_args).context("Meta2bMap confidence profiling failed")?;
     let calls = parse_profile_report(&profile_report)?;
     let output = args.outdir.join("confidence.tsv");
-    let count = write_canonical_output(&output, &calls, args.warning_ani, args.minimum_ani)?;
+    let count = write_canonical_output(
+        &output,
+        &calls,
+        args.warning_ani,
+        args.minimum_ani,
+        args.presence_breadth,
+        args.presence_depth,
+        args.presence_tags,
+    )?;
     tracing::info!(
         "Confidence layer complete: {} calls -> {}",
         count,
@@ -633,7 +683,7 @@ mod tests {
         assert_eq!(calls[0].sample_id, "A_r1");
         assert_eq!(calls[0].genome_id, "sp1_parent");
         assert_eq!(calls[0].common_tags, 87);
-        assert_eq!(calls[0].warning_class(98.0, 95.0), "pass");
+        assert_eq!(calls[0].confidence_class(98.0, 95.0, 0.5, 0.5, 50), "pass");
     }
 
     #[test]
@@ -651,12 +701,51 @@ mod tests {
             gap_cv: "NA".into(),
             max_gap_pct: 0.0,
         };
-        assert_eq!(call.warning_class(98.0, 95.0), "reduced_ani");
+        assert_eq!(
+            call.confidence_class(98.0, 95.0, 0.5, 1.0, 50),
+            "reduced_ani"
+        );
         let mut low = call.clone();
         low.estimated_ani = 94.0;
-        assert_eq!(low.warning_class(98.0, 95.0), "low_ani");
+        assert_eq!(low.confidence_class(98.0, 95.0, 0.5, 1.0, 50), "low_ani");
         // The reduced/low boundary follows --minimum-ani, not a hardcoded 95.
-        assert_eq!(low.warning_class(98.0, 90.0), "reduced_ani");
+        assert_eq!(
+            low.confidence_class(98.0, 90.0, 0.5, 1.0, 50),
+            "reduced_ani"
+        );
+    }
+
+    #[test]
+    fn classifies_breadth_depth_and_tag_support() {
+        let mut call = ConfidenceCall {
+            sample_id: "s".into(),
+            genome_id: "g".into(),
+            estimated_ani: 99.0,
+            taxonomic_abundance: 1.0,
+            sequence_abundance: 1.0,
+            common_tags: 100,
+            total_tags: 100,
+            effective_coverage: 3.0,
+            breadth: 0.9,
+            gap_cv: "NA".into(),
+            max_gap_pct: 0.0,
+        };
+        assert_eq!(call.confidence_class(98.0, 95.0, 0.5, 1.0, 50), "pass");
+
+        call.breadth = 0.2;
+        assert_eq!(
+            call.confidence_class(98.0, 95.0, 0.5, 1.0, 50),
+            "low_breadth"
+        );
+        call.breadth = 0.9;
+        call.effective_coverage = 0.2;
+        assert_eq!(call.confidence_class(98.0, 95.0, 0.5, 1.0, 50), "low_depth");
+        call.effective_coverage = 3.0;
+        call.common_tags = 10;
+        assert_eq!(
+            call.confidence_class(98.0, 95.0, 0.5, 1.0, 50),
+            "low_tag_support"
+        );
     }
 
     #[test]
@@ -664,9 +753,15 @@ mod tests {
         // file_stem() would wrongly strip the ".2" version from accessions.
         assert_eq!(clean_reference_id("GCF_000005845.2"), "GCF_000005845.2");
         assert_eq!(clean_reference_id("GCF_000005845.2.fna"), "GCF_000005845.2");
-        assert_eq!(clean_reference_id("GCF_000005845.2.fna.gz"), "GCF_000005845.2");
+        assert_eq!(
+            clean_reference_id("GCF_000005845.2.fna.gz"),
+            "GCF_000005845.2"
+        );
         assert_eq!(clean_reference_id("sp1_parent.fasta"), "sp1_parent");
-        assert_eq!(clean_reference_id("/db/refs/sp1_parent.fasta"), "sp1_parent");
+        assert_eq!(
+            clean_reference_id("/db/refs/sp1_parent.fasta"),
+            "sp1_parent"
+        );
     }
 
     #[test]
