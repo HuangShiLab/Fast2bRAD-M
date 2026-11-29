@@ -22,7 +22,12 @@ pub struct PredictArgs {
     #[arg(short = 'o', long = "output", help_heading = "Output")]
     pub output_dir: PathBuf,
     /// Output file name prefix
-    #[arg(short = 'p', long = "prefix", default_value = "Abundance_Stat", help_heading = "Output")]
+    #[arg(
+        short = 'p',
+        long = "prefix",
+        default_value = "Abundance_Stat",
+        help_heading = "Output"
+    )]
     pub prefix: String,
 }
 
@@ -222,17 +227,22 @@ fn load_abundance_matrix(path: &Path) -> Result<(Vec<String>, FxHashMap<String, 
 ///   Escherichia_coli\t2\t8\t0\t...
 ///
 /// Returns: (function name list, species name -> per-function counts)
-fn load_mapping_matrix(
-    path: &Path,
-) -> Result<(Vec<String>, FxHashMap<String, Vec<f64>>)> {
-    let file = File::open(path)
-        .with_context(|| format!("Cannot open functional mapping matrix file: {}", path.display()))?;
+fn load_mapping_matrix(path: &Path) -> Result<(Vec<String>, FxHashMap<String, Vec<f64>>)> {
+    let file = File::open(path).with_context(|| {
+        format!(
+            "Cannot open functional mapping matrix file: {}",
+            path.display()
+        )
+    })?;
     let reader = BufReader::new(file);
     let mut lines = reader.lines();
 
-    let header_raw = lines
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("Functional mapping matrix file is empty: {}", path.display()))??;
+    let header_raw = lines.next().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Functional mapping matrix file is empty: {}",
+            path.display()
+        )
+    })??;
     let header_str = header_raw.trim().trim_start_matches('#');
     let headers: Vec<&str> = header_str.split('\t').collect();
 

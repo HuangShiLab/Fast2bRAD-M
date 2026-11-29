@@ -57,10 +57,14 @@ pub struct Enzyme {
 // Only positions for ATCGatcg are true; all others (including N) are false
 const ATCG_TABLE: [bool; 256] = {
     let mut table = [false; 256];
-    table[b'A' as usize] = true; table[b'a' as usize] = true;
-    table[b'T' as usize] = true; table[b't' as usize] = true;
-    table[b'C' as usize] = true; table[b'c' as usize] = true;
-    table[b'G' as usize] = true; table[b'g' as usize] = true;
+    table[b'A' as usize] = true;
+    table[b'a' as usize] = true;
+    table[b'T' as usize] = true;
+    table[b't' as usize] = true;
+    table[b'C' as usize] = true;
+    table[b'c' as usize] = true;
+    table[b'G' as usize] = true;
+    table[b'g' as usize] = true;
     table
 };
 
@@ -170,16 +174,32 @@ impl Enzyme {
 
 // 1. CspCI (tag_length=33): [AGCT]{11}CAA[AGCT]{5}GTGG[AGCT]{10}
 const CSPCI_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 11, motif: b"CAA" },
-    Anchor { offset: 19, motif: b"GTGG" },
+    Anchor {
+        offset: 11,
+        motif: b"CAA",
+    },
+    Anchor {
+        offset: 19,
+        motif: b"GTGG",
+    },
 ];
 const CSPCI_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 10, motif: b"CCAC" },
-    Anchor { offset: 19, motif: b"TTG" },
+    Anchor {
+        offset: 10,
+        motif: b"CCAC",
+    },
+    Anchor {
+        offset: 19,
+        motif: b"TTG",
+    },
 ];
 const CSPCI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &CSPCI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &CSPCI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &CSPCI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &CSPCI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const CSPCI: Enzyme = Enzyme {
     name: "CspCI",
@@ -190,16 +210,32 @@ pub const CSPCI: Enzyme = Enzyme {
 
 // 2. AloI (tag_length=27): [AGCT]{7}GAAC[AGCT]{6}TCC[AGCT]{7}
 const ALOI_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"GAAC" },
-    Anchor { offset: 17, motif: b"TCC" },
+    Anchor {
+        offset: 7,
+        motif: b"GAAC",
+    },
+    Anchor {
+        offset: 17,
+        motif: b"TCC",
+    },
 ];
 const ALOI_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"GGA" },
-    Anchor { offset: 16, motif: b"GTTC" },
+    Anchor {
+        offset: 7,
+        motif: b"GGA",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"GTTC",
+    },
 ];
 const ALOI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &ALOI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &ALOI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &ALOI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &ALOI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const ALOI: Enzyme = Enzyme {
     name: "AloI",
@@ -210,16 +246,32 @@ pub const ALOI: Enzyme = Enzyme {
 
 // 3. BsaXI (tag_length=27): [AGCT]{9}AC[AGCT]{5}CTCC[AGCT]{7}
 const BSAXI_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 9, motif: b"AC" },
-    Anchor { offset: 16, motif: b"CTCC" },
+    Anchor {
+        offset: 9,
+        motif: b"AC",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"CTCC",
+    },
 ];
 const BSAXI_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"GGAG" },
-    Anchor { offset: 16, motif: b"GT" },
+    Anchor {
+        offset: 7,
+        motif: b"GGAG",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"GT",
+    },
 ];
 const BSAXI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &BSAXI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &BSAXI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &BSAXI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &BSAXI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const BSAXI: Enzyme = Enzyme {
     name: "BsaXI",
@@ -253,16 +305,32 @@ pub const BAEI: Enzyme = Enzyme {
 
 // 5. BcgI (tag_length=32): [AGCT]{10}CGA[AGCT]{6}TGC[AGCT]{10}
 const BCGI_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 10, motif: b"CGA" },
-    Anchor { offset: 19, motif: b"TGC" },
+    Anchor {
+        offset: 10,
+        motif: b"CGA",
+    },
+    Anchor {
+        offset: 19,
+        motif: b"TGC",
+    },
 ];
 const BCGI_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 10, motif: b"GCA" },
-    Anchor { offset: 19, motif: b"TCG" },
+    Anchor {
+        offset: 10,
+        motif: b"GCA",
+    },
+    Anchor {
+        offset: 19,
+        motif: b"TCG",
+    },
 ];
 const BCGI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &BCGI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &BCGI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &BCGI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &BCGI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const BCGI: Enzyme = Enzyme {
     name: "BcgI",
@@ -273,16 +341,32 @@ pub const BCGI: Enzyme = Enzyme {
 
 // 6. CjeI (tag_length=28): [AGCT]{8}CCA[AGCT]{6}GT[AGCT]{9}
 const CJEI_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 8, motif: b"CCA" },
-    Anchor { offset: 17, motif: b"GT" },
+    Anchor {
+        offset: 8,
+        motif: b"CCA",
+    },
+    Anchor {
+        offset: 17,
+        motif: b"GT",
+    },
 ];
 const CJEI_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 9, motif: b"AC" },
-    Anchor { offset: 17, motif: b"TGG" },
+    Anchor {
+        offset: 9,
+        motif: b"AC",
+    },
+    Anchor {
+        offset: 17,
+        motif: b"TGG",
+    },
 ];
 const CJEI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &CJEI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &CJEI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &CJEI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &CJEI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const CJEI: Enzyme = Enzyme {
     name: "CjeI",
@@ -295,16 +379,32 @@ pub const CJEI: Enzyme = Enzyme {
 // NOTE: forward anchor2 offset corrected from 17 -> 16 (the previous value
 // implied a 6bp spacer; the Perl pattern requires exactly 5bp).
 const PPII_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"GAAC" },
-    Anchor { offset: 16, motif: b"CTC" },
+    Anchor {
+        offset: 7,
+        motif: b"GAAC",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"CTC",
+    },
 ];
 const PPII_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 8, motif: b"GAG" },
-    Anchor { offset: 16, motif: b"GTTC" },
+    Anchor {
+        offset: 8,
+        motif: b"GAG",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"GTTC",
+    },
 ];
 const PPII_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &PPII_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &PPII_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &PPII_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &PPII_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const PPII: Enzyme = Enzyme {
     name: "PpiI",
@@ -315,16 +415,32 @@ pub const PPII: Enzyme = Enzyme {
 
 // 8. PsrI (tag_length=27): [AGCT]{7}GAAC[AGCT]{6}TAC[AGCT]{7}
 const PSRI_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"GAAC" },
-    Anchor { offset: 17, motif: b"TAC" },
+    Anchor {
+        offset: 7,
+        motif: b"GAAC",
+    },
+    Anchor {
+        offset: 17,
+        motif: b"TAC",
+    },
 ];
 const PSRI_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"GTA" },
-    Anchor { offset: 16, motif: b"GTTC" },
+    Anchor {
+        offset: 7,
+        motif: b"GTA",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"GTTC",
+    },
 ];
 const PSRI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &PSRI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &PSRI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &PSRI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &PSRI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const PSRI: Enzyme = Enzyme {
     name: "PsrI",
@@ -335,10 +451,18 @@ pub const PSRI: Enzyme = Enzyme {
 
 // 9. BplI (tag_length=27, palindrome): [AGCT]{8}GAG[AGCT]{5}CTC[AGCT]{8}
 const BPLI_PATTERN_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 8, motif: b"GAG" },
-    Anchor { offset: 16, motif: b"CTC" },
+    Anchor {
+        offset: 8,
+        motif: b"GAG",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"CTC",
+    },
 ];
-const BPLI_PATTERNS: [Pattern; 1] = [Pattern { anchors: &BPLI_PATTERN_ANCHORS }];
+const BPLI_PATTERNS: [Pattern; 1] = [Pattern {
+    anchors: &BPLI_PATTERN_ANCHORS,
+}];
 pub const BPLI: Enzyme = Enzyme {
     name: "BplI",
     id: 9,
@@ -348,10 +472,18 @@ pub const BPLI: Enzyme = Enzyme {
 
 // 10. FalI (tag_length=27, palindrome): [AGCT]{8}AAG[AGCT]{5}CTT[AGCT]{8}
 const FALI_PATTERN_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 8, motif: b"AAG" },
-    Anchor { offset: 16, motif: b"CTT" },
+    Anchor {
+        offset: 8,
+        motif: b"AAG",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"CTT",
+    },
 ];
-const FALI_PATTERNS: [Pattern; 1] = [Pattern { anchors: &FALI_PATTERN_ANCHORS }];
+const FALI_PATTERNS: [Pattern; 1] = [Pattern {
+    anchors: &FALI_PATTERN_ANCHORS,
+}];
 pub const FALI: Enzyme = Enzyme {
     name: "FalI",
     id: 10,
@@ -361,16 +493,32 @@ pub const FALI: Enzyme = Enzyme {
 
 // 11. Bsp24I (tag_length=27): [AGCT]{8}GAC[AGCT]{6}TGG[AGCT]{7}
 const BSP24I_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 8, motif: b"GAC" },
-    Anchor { offset: 17, motif: b"TGG" },
+    Anchor {
+        offset: 8,
+        motif: b"GAC",
+    },
+    Anchor {
+        offset: 17,
+        motif: b"TGG",
+    },
 ];
 const BSP24I_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"CCA" },
-    Anchor { offset: 16, motif: b"GTC" },
+    Anchor {
+        offset: 7,
+        motif: b"CCA",
+    },
+    Anchor {
+        offset: 16,
+        motif: b"GTC",
+    },
 ];
 const BSP24I_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &BSP24I_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &BSP24I_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &BSP24I_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &BSP24I_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const BSP24I: Enzyme = Enzyme {
     name: "Bsp24I",
@@ -402,16 +550,32 @@ pub const HAEIV: Enzyme = Enzyme {
 
 // 13. CjePI (tag_length=27): [AGCT]{7}CCA[AGCT]{7}TC[AGCT]{8}
 const CJEPI_PATTERN_FORWARD_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 7, motif: b"CCA" },
-    Anchor { offset: 17, motif: b"TC" },
+    Anchor {
+        offset: 7,
+        motif: b"CCA",
+    },
+    Anchor {
+        offset: 17,
+        motif: b"TC",
+    },
 ];
 const CJEPI_PATTERN_REVERSE_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 8, motif: b"GA" },
-    Anchor { offset: 17, motif: b"TGG" },
+    Anchor {
+        offset: 8,
+        motif: b"GA",
+    },
+    Anchor {
+        offset: 17,
+        motif: b"TGG",
+    },
 ];
 const CJEPI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &CJEPI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &CJEPI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &CJEPI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &CJEPI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const CJEPI: Enzyme = Enzyme {
     name: "CjePI",
@@ -443,10 +607,18 @@ pub const HIN4I: Enzyme = Enzyme {
 
 // 15. AlfI (tag_length=32, palindrome): [AGCT]{10}GCA[AGCT]{6}TGC[AGCT]{10}
 const ALFI_PATTERN_ANCHORS: [Anchor; 2] = [
-    Anchor { offset: 10, motif: b"GCA" },
-    Anchor { offset: 19, motif: b"TGC" },
+    Anchor {
+        offset: 10,
+        motif: b"GCA",
+    },
+    Anchor {
+        offset: 19,
+        motif: b"TGC",
+    },
 ];
-const ALFI_PATTERNS: [Pattern; 1] = [Pattern { anchors: &ALFI_PATTERN_ANCHORS }];
+const ALFI_PATTERNS: [Pattern; 1] = [Pattern {
+    anchors: &ALFI_PATTERN_ANCHORS,
+}];
 pub const ALFI: Enzyme = Enzyme {
     name: "AlfI",
     id: 15,
@@ -455,11 +627,21 @@ pub const ALFI: Enzyme = Enzyme {
 };
 
 // 16. BslFI (tag_length=25): [AGCT]{6}GGGAC[AGCT]{14}
-const BSLFI_PATTERN_FORWARD_ANCHORS: [Anchor; 1] = [Anchor { offset: 6, motif: b"GGGAC" }];
-const BSLFI_PATTERN_REVERSE_ANCHORS: [Anchor; 1] = [Anchor { offset: 14, motif: b"GTCCC" }];
+const BSLFI_PATTERN_FORWARD_ANCHORS: [Anchor; 1] = [Anchor {
+    offset: 6,
+    motif: b"GGGAC",
+}];
+const BSLFI_PATTERN_REVERSE_ANCHORS: [Anchor; 1] = [Anchor {
+    offset: 14,
+    motif: b"GTCCC",
+}];
 const BSLFI_PATTERNS: [Pattern; 2] = [
-    Pattern { anchors: &BSLFI_PATTERN_FORWARD_ANCHORS },
-    Pattern { anchors: &BSLFI_PATTERN_REVERSE_ANCHORS },
+    Pattern {
+        anchors: &BSLFI_PATTERN_FORWARD_ANCHORS,
+    },
+    Pattern {
+        anchors: &BSLFI_PATTERN_REVERSE_ANCHORS,
+    },
 ];
 pub const BSLFI: Enzyme = Enzyme {
     name: "BslFI",

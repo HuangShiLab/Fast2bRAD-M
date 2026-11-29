@@ -1,22 +1,22 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::process::Command;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
+use fxhash::FxHasher;
 use indicatif::{ProgressBar, ProgressStyle};
 use needletail::parse_fastx_file;
 use needletail::parser::SequenceRecord;
 use rayon::prelude::*;
-use fxhash::FxHasher;
 use std::hash::Hasher;
 use tracing;
 
-use crate::enzymes::{Enzyme, enzyme_by_id, enzyme_by_name};
+use crate::enzymes::{enzyme_by_id, enzyme_by_name, Enzyme};
 use crate::io_utils;
 use crate::types::{InputType, QualityControl};
 
@@ -202,30 +202,66 @@ pub struct ExtractArgs {
     pub quality_control: String,
     /// Which bases the QC filters apply to: read=whole read, tag=tag window only,
     /// auto=read for -t 2 and tag for -t 3 (historical per-type behaviour)
-    #[arg(long = "qc-scope", default_value = "auto", help_heading = "Quality Control")]
+    #[arg(
+        long = "qc-scope",
+        default_value = "auto",
+        help_heading = "Quality Control"
+    )]
     pub qc_scope: String,
     /// Maximum allowed N-base ratio per read (reads exceeding this are discarded)
-    #[arg(short = 'n', long, default_value = "0.08", help_heading = "Quality Control")]
+    #[arg(
+        short = 'n',
+        long,
+        default_value = "0.08",
+        help_heading = "Quality Control"
+    )]
     pub max_n: f64,
     /// Minimum base quality score (Phred)
-    #[arg(short = 'q', long, default_value = "30", help_heading = "Quality Control")]
+    #[arg(
+        short = 'q',
+        long,
+        default_value = "30",
+        help_heading = "Quality Control"
+    )]
     pub min_quality: u8,
     /// Minimum percentage of bases that must pass the quality threshold
-    #[arg(short = 'p', long, default_value = "80", help_heading = "Quality Control")]
+    #[arg(
+        short = 'p',
+        long,
+        default_value = "80",
+        help_heading = "Quality Control"
+    )]
     pub min_quality_percent: u8,
     /// Quality score encoding base (33=Phred+33/Sanger, 64=Phred+64)
-    #[arg(short = 'b', long, default_value = "33", help_heading = "Quality Control")]
+    #[arg(
+        short = 'b',
+        long,
+        default_value = "33",
+        help_heading = "Quality Control"
+    )]
     pub quality_base: u8,
 
     // ── PEAR Merging (only for PE reads, -t 2) ──
     /// Enable PEAR merging for paired-end reads (yes/no). Significantly slower when enabled
-    #[arg(long = "use-pear", default_value = "no", help_heading = "PEAR Merging (PE only)")]
+    #[arg(
+        long = "use-pear",
+        default_value = "no",
+        help_heading = "PEAR Merging (PE only)"
+    )]
     pub use_pear: String,
     /// Path to PEAR executable
-    #[arg(long = "pe", default_value = "pear", help_heading = "PEAR Merging (PE only)")]
+    #[arg(
+        long = "pe",
+        default_value = "pear",
+        help_heading = "PEAR Merging (PE only)"
+    )]
     pub pear_bin: String,
     /// Threads per PEAR process
-    #[arg(long = "pc", default_value = "1", help_heading = "PEAR Merging (PE only)")]
+    #[arg(
+        long = "pc",
+        default_value = "1",
+        help_heading = "PEAR Merging (PE only)"
+    )]
     pub pear_threads: usize,
 
     // ── Performance ──
@@ -233,7 +269,12 @@ pub struct ExtractArgs {
     /// processed concurrently; each one additionally runs a reader and a writer
     /// I/O thread (plus --pc threads if PEAR is enabled), so the process holds
     /// roughly THREADS*(1+2) OS threads
-    #[arg(short = 'j', long = "threads", default_value = "4", help_heading = "Performance")]
+    #[arg(
+        short = 'j',
+        long = "threads",
+        default_value = "4",
+        help_heading = "Performance"
+    )]
     pub threads: usize,
 }
 
@@ -254,10 +295,15 @@ pub fn run(args: ExtractArgs) -> Result<()> {
 /// built programmatically (e.g. from `pipeline`).
 fn single_sample_inputs(args: &ExtractArgs) -> Result<(&[PathBuf], &str)> {
     if args.input.is_empty() {
-        bail!("No input file given: pass -i/--input (one or two files), or -l/--list for batch mode");
+        bail!(
+            "No input file given: pass -i/--input (one or two files), or -l/--list for batch mode"
+        );
     }
     if args.input.len() > 2 {
-        bail!("-i/--input takes at most two files (SE: one; PE: R1 R2), got {}", args.input.len());
+        bail!(
+            "-i/--input takes at most two files (SE: one; PE: R1 R2), got {}",
+            args.input.len()
+        );
     }
     let prefix = args
         .output_prefix
@@ -272,7 +318,12 @@ fn single_sample_inputs(args: &ExtractArgs) -> Result<(&[PathBuf], &str)> {
 /// instead of leaving a truncated or zero-byte database behind — downstream
 /// `build-*-db`/`quantify` cannot tell such a file from a genuinely tag-free
 /// sample.
-fn expected_outputs(args: &ExtractArgs, prefix: &str, enzyme: &Enzyme, input_type: InputType) -> Vec<PathBuf> {
+fn expected_outputs(
+    args: &ExtractArgs,
+    prefix: &str,
+    enzyme: &Enzyme,
+    input_type: InputType,
+) -> Vec<PathBuf> {
     let base = format!("{}.{}", prefix, enzyme.name);
     let mut paths = vec![args.output_dir.join(format!("{}.stat.tsv", base))];
     match input_type {
@@ -301,7 +352,11 @@ fn remove_outputs(paths: &[PathBuf]) {
     for path in paths {
         if path.exists() {
             if let Err(e) = std::fs::remove_file(path) {
-                tracing::warn!("Failed to remove incomplete output {}: {}", path.display(), e);
+                tracing::warn!(
+                    "Failed to remove incomplete output {}: {}",
+                    path.display(),
+                    e
+                );
             }
         }
     }
@@ -309,8 +364,12 @@ fn remove_outputs(paths: &[PathBuf]) {
 
 fn run_single_sample(args: ExtractArgs) -> Result<()> {
     let enzyme = parse_enzyme(&args.enzyme_site)?;
-    let input_type = InputType::from_u8(args.input_type)
-        .ok_or_else(|| anyhow!("Invalid input type: {} (expected 1, 2 or 3)", args.input_type))?;
+    let input_type = InputType::from_u8(args.input_type).ok_or_else(|| {
+        anyhow!(
+            "Invalid input type: {} (expected 1, 2 or 3)",
+            args.input_type
+        )
+    })?;
     let (inputs, prefix) = single_sample_inputs(&args)?;
     let qc_scope = QcScope::parse(&args.qc_scope, input_type)?;
 
@@ -333,7 +392,9 @@ fn run_single_sample(args: ExtractArgs) -> Result<()> {
 
     let result = match input_type {
         InputType::ReferenceGenome => extract_reference_genome(&args, enzyme, inputs, prefix),
-        InputType::ShotgunMetagenome => extract_shotgun(&args, enzyme, &qc, qc_scope, inputs, prefix),
+        InputType::ShotgunMetagenome => {
+            extract_shotgun(&args, enzyme, &qc, qc_scope, inputs, prefix)
+        }
         InputType::Single2bRAD => extract_single_tag(&args, enzyme, &qc, qc_scope, inputs, prefix),
     };
 
@@ -353,12 +414,20 @@ fn run_batch_mode(base_args: ExtractArgs, genome_list: &std::path::Path) -> Resu
     for line in reader.lines() {
         let line = line?;
         let line = line.trim();
-        if line.is_empty() || line.starts_with('#') { continue; }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
         let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() < 2 { continue; }
+        if fields.len() < 2 {
+            continue;
+        }
         let sample_name = fields[0].to_string();
         let input1 = PathBuf::from(fields[1]);
-        let input2 = if fields.len() > 2 && !fields[2].is_empty() { Some(PathBuf::from(fields[2])) } else { None };
+        let input2 = if fields.len() > 2 && !fields[2].is_empty() {
+            Some(PathBuf::from(fields[2]))
+        } else {
+            None
+        };
         samples.push((sample_name, input1, input2));
     }
     if samples.is_empty() {
@@ -366,29 +435,40 @@ fn run_batch_mode(base_args: ExtractArgs, genome_list: &std::path::Path) -> Resu
     }
 
     let pb = ProgressBar::new(samples.len() as u64);
-    pb.set_style(ProgressStyle::default_bar().template("{spinner} {pos}/{len}").unwrap());
+    pb.set_style(
+        ProgressStyle::default_bar()
+            .template("{spinner} {pos}/{len}")
+            .unwrap(),
+    );
 
     // A sample that fails must not be silently reduced to a log line: its
     // (already removed) output would otherwise be read downstream as a sample
     // with zero tags. Collect the failures and fail the whole run.
     let failures: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-    samples.into_par_iter().for_each(|(sample_name, input1, input2)| {
-        let mut sample_args = base_args.clone();
-        sample_args.genome_list = None;
-        sample_args.input = vec![input1];
-        if let Some(in2) = input2 { sample_args.input.push(in2); }
-        sample_args.output_prefix = vec![sample_name.clone()];
-
-        match run_single_sample(sample_args) {
-            Ok(_) => {},
-            Err(e) => {
-                tracing::error!("Sample {} processing failed: {:#}", sample_name, e);
-                failures.lock().unwrap().push((sample_name, format!("{:#}", e)));
+    samples
+        .into_par_iter()
+        .for_each(|(sample_name, input1, input2)| {
+            let mut sample_args = base_args.clone();
+            sample_args.genome_list = None;
+            sample_args.input = vec![input1];
+            if let Some(in2) = input2 {
+                sample_args.input.push(in2);
             }
-        }
-        pb.inc(1);
-    });
+            sample_args.output_prefix = vec![sample_name.clone()];
+
+            match run_single_sample(sample_args) {
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::error!("Sample {} processing failed: {:#}", sample_name, e);
+                    failures
+                        .lock()
+                        .unwrap()
+                        .push((sample_name, format!("{:#}", e)));
+                }
+            }
+            pb.inc(1);
+        });
     pb.finish();
 
     let mut failures = failures.into_inner().unwrap();
@@ -409,9 +489,15 @@ fn run_batch_mode(base_args: ExtractArgs, genome_list: &std::path::Path) -> Resu
 }
 
 fn parse_enzyme(site: &str) -> Result<&'static Enzyme> {
-     if let Some(enzyme) = enzyme_by_name(site) { return Ok(enzyme); }
-     if let Ok(id) = site.parse::<u8>() { if let Some(enzyme) = enzyme_by_id(id) { return Ok(enzyme); } }
-     bail!("Unknown enzyme: {}", site)
+    if let Some(enzyme) = enzyme_by_name(site) {
+        return Ok(enzyme);
+    }
+    if let Ok(id) = site.parse::<u8>() {
+        if let Some(enzyme) = enzyme_by_id(id) {
+            return Ok(enzyme);
+        }
+    }
+    bail!("Unknown enzyme: {}", site)
 }
 
 // ==========================================
@@ -421,10 +507,13 @@ fn parse_enzyme(site: &str) -> Result<&'static Enzyme> {
 // used Batches for memory reuse
 type BatchData = (Vec<RawRecord>, usize); // (Buffer container, number of valid records)
 
-fn spawn_reader_thread(input_path: PathBuf, max_batch_bytes: usize) -> (
+fn spawn_reader_thread(
+    input_path: PathBuf,
+    max_batch_bytes: usize,
+) -> (
     mpsc::Receiver<Result<BatchData>>,
     mpsc::Sender<BatchData>,
-    thread::JoinHandle<()>
+    thread::JoinHandle<()>,
 ) {
     // work_tx: sends filled data to the consumer
     let (work_tx, work_rx) = mpsc::sync_channel::<Result<BatchData>>(CHANNEL_BUFFER);
@@ -435,8 +524,10 @@ fn spawn_reader_thread(input_path: PathBuf, max_batch_bytes: usize) -> (
         let mut reader = match parse_fastx_file(&input_path) {
             Ok(r) => r,
             Err(e) => {
-                let _ = work_tx.send(Err(anyhow!(e)
-                    .context(format!("Failed to open input file: {}", input_path.display()))));
+                let _ = work_tx.send(Err(anyhow!(e).context(format!(
+                    "Failed to open input file: {}",
+                    input_path.display()
+                ))));
                 return;
             }
         };
@@ -445,7 +536,9 @@ fn spawn_reader_thread(input_path: PathBuf, max_batch_bytes: usize) -> (
             // 1. Obtain a Batch container (prefer recycled; allocate new if none available)
             let (mut batch, _) = recycle_rx.try_recv().unwrap_or_else(|_| {
                 let mut v = Vec::with_capacity(BATCH_SIZE);
-                for _ in 0..BATCH_SIZE { v.push(RawRecord::new()); }
+                for _ in 0..BATCH_SIZE {
+                    v.push(RawRecord::new());
+                }
                 (v, 0)
             });
 
@@ -463,13 +556,15 @@ fn spawn_reader_thread(input_path: PathBuf, max_batch_bytes: usize) -> (
                         count += 1;
                         // Stop early on very long records (contigs) to bound
                         // the memory held by the in-flight batches.
-                        if bytes >= max_batch_bytes { break; }
-                    },
+                        if bytes >= max_batch_bytes {
+                            break;
+                        }
+                    }
                     Some(Err(e)) => {
                         let _ = work_tx.send(Err(anyhow!(e)
                             .context(format!("Fastx parse error in {}", input_path.display()))));
                         return;
-                    },
+                    }
                     None => {
                         exhausted = true;
                         break;
@@ -521,7 +616,8 @@ fn stream_file<F>(path: &Path, max_batch_bytes: usize, f: F) -> Result<()>
 where
     F: FnMut(&[RawRecord]) -> Result<()>,
 {
-    let (work_rx, recycle_tx, reader_handle) = spawn_reader_thread(path.to_path_buf(), max_batch_bytes);
+    let (work_rx, recycle_tx, reader_handle) =
+        spawn_reader_thread(path.to_path_buf(), max_batch_bytes);
     let result = drain_batches(work_rx, &recycle_tx, f);
     drop(recycle_tx);
     let _ = reader_handle.join();
@@ -606,10 +702,15 @@ fn extract_reference_genome(
     prefix: &str,
 ) -> Result<()> {
     // Default (position-less) database — always written.
-    let output_path = args.output_dir.join(format!("{}.{}.iibdb", prefix, enzyme.name));
+    let output_path = args
+        .output_dir
+        .join(format!("{}.{}.iibdb", prefix, enzyme.name));
     // Optional companion file recording each tag's `contig|pos`.
     let pos_output_path = if args.record_pos {
-        Some(args.output_dir.join(format!("{}.{}.pos.iibdb", prefix, enzyme.name)))
+        Some(
+            args.output_dir
+                .join(format!("{}.{}.pos.iibdb", prefix, enzyme.name)),
+        )
     } else {
         None
     };
@@ -636,7 +737,9 @@ fn extract_reference_genome(
             }
         }
         writer.flush()?;
-        if let Some(pw) = pos_writer.as_mut() { pw.flush()?; }
+        if let Some(pw) = pos_writer.as_mut() {
+            pw.flush()?;
+        }
         Ok(())
     });
 
@@ -684,7 +787,9 @@ fn extract_reference_genome(
         );
     }
 
-    let stat_path = args.output_dir.join(format!("{}.{}.stat.tsv", prefix, enzyme.name));
+    let stat_path = args
+        .output_dir
+        .join(format!("{}.{}.stat.tsv", prefix, enzyme.name));
     io_utils::write_genome_stats(
         &stat_path,
         prefix,
@@ -708,41 +813,55 @@ fn process_genome_batch(
     auto_numbered: &AtomicUsize,
 ) -> Result<()> {
     count_seq.fetch_add(batch.len(), Ordering::Relaxed);
-    count_bases.fetch_add(batch.iter().map(|r| r.seq.len()).sum::<usize>(), Ordering::Relaxed);
+    count_bases.fetch_add(
+        batch.iter().map(|r| r.seq.len()).sum::<usize>(),
+        Ordering::Relaxed,
+    );
 
     // enumerate() over the indexed parallel iterator yields each record's position
     // within the batch, giving a stable global contig ordinal (contig_base + i).
-    let results: Vec<GenomeTask> = batch.par_iter().enumerate().flat_map(|(local_idx, record)| {
-        // record.seq is already a Vec<u8>; convert to uppercase.
-        let mut sequence = record.seq.clone();
-        sequence.make_ascii_uppercase();
+    let results: Vec<GenomeTask> = batch
+        .par_iter()
+        .enumerate()
+        .flat_map(|(local_idx, record)| {
+            // record.seq is already a Vec<u8>; convert to uppercase.
+            let mut sequence = record.seq.clone();
+            sequence.make_ascii_uppercase();
 
-        let positions_iter = enzyme.find_all_tags(&sequence);
+            let positions_iter = enzyme.find_all_tags(&sequence);
 
-        // Contig id = first whitespace token of the header. If the header has no
-        // id (empty/whitespace only), auto-number it and count it for the warning.
-        let id_utf8 = String::from_utf8_lossy(&record.id);
-        let contig = match id_utf8.split_whitespace().next() {
-            Some(tok) => tok.to_string(),
-            None => {
-                auto_numbered.fetch_add(1, Ordering::Relaxed);
-                format!("{}{}", UNNAMED_CONTIG_PREFIX, contig_base + local_idx + 1)
+            // Contig id = first whitespace token of the header. If the header has no
+            // id (empty/whitespace only), auto-number it and count it for the warning.
+            let id_utf8 = String::from_utf8_lossy(&record.id);
+            let contig = match id_utf8.split_whitespace().next() {
+                Some(tok) => tok.to_string(),
+                None => {
+                    auto_numbered.fetch_add(1, Ordering::Relaxed);
+                    format!("{}{}", UNNAMED_CONTIG_PREFIX, contig_base + local_idx + 1)
+                }
+            };
+
+            let mut tasks = Vec::new();
+            for (pos, len) in positions_iter {
+                if pos + len > sequence.len() {
+                    continue;
+                }
+                let tag_seq = &sequence[pos..pos + len];
+                let hash = canonical_hash(tag_seq);
+                tasks.push(GenomeTask {
+                    hash,
+                    contig: contig.clone(),
+                    pos,
+                });
             }
-        };
-
-        let mut tasks = Vec::new();
-        for (pos, len) in positions_iter {
-            if pos + len > sequence.len() { continue; }
-            let tag_seq = &sequence[pos..pos + len];
-            let hash = canonical_hash(tag_seq);
-            tasks.push(GenomeTask { hash, contig: contig.clone(), pos });
-        }
-        tasks
-    }).collect();
+            tasks
+        })
+        .collect();
 
     count_tag.fetch_add(results.len(), Ordering::Relaxed);
     if !results.is_empty() {
-        tx.send(results).context("Failed to send results to writer")?;
+        tx.send(results)
+            .context("Failed to send results to writer")?;
     }
     Ok(())
 }
@@ -752,7 +871,9 @@ fn process_genome_batch(
 /// Writer thread for the id-less sample tag stream. Read ids are not stored:
 /// nothing downstream consumes them, and writing them made R1/R2 collide on
 /// identical Illumina names (see io_utils' format notes).
-fn spawn_sample_writer(output_path: PathBuf) -> (mpsc::SyncSender<Vec<Hash>>, thread::JoinHandle<Result<()>>) {
+fn spawn_sample_writer(
+    output_path: PathBuf,
+) -> (mpsc::SyncSender<Vec<Hash>>, thread::JoinHandle<Result<()>>) {
     let (write_tx, write_rx) = mpsc::sync_channel::<Vec<Hash>>(CHANNEL_BUFFER);
     let handle = thread::spawn(move || -> Result<()> {
         let file = File::create(&output_path)
@@ -785,18 +906,26 @@ fn read_tag_hashes(
     sequence.make_ascii_uppercase();
 
     if scope == QcScope::Read {
-        if !qc.check_n(&sequence) { return; }
-        if !qc.check_quality(&record.qual) { return; }
+        if !qc.check_n(&sequence) {
+            return;
+        }
+        if !qc.check_quality(&record.qual) {
+            return;
+        }
     }
 
     for (pos, len) in enzyme.find_all_tags(&sequence) {
         let window = &sequence[pos..pos + len];
         if scope == QcScope::Tag {
-            if !qc.check_n(window) { continue; }
+            if !qc.check_n(window) {
+                continue;
+            }
             // Reads whose quality string is shorter than the tag (or absent,
             // i.e. FASTA input) simply skip the quality check.
             let qual_window = record.qual.get(pos..pos + len).unwrap_or(&[]);
-            if !qc.check_quality(qual_window) { continue; }
+            if !qc.check_quality(qual_window) {
+                continue;
+            }
         }
         out.push(canonical_hash(window));
     }
@@ -837,7 +966,9 @@ fn extract_shotgun(
         None
     };
 
-    let output_path = args.output_dir.join(format!("{}.{}.iibsp", prefix, enzyme.name));
+    let output_path = args
+        .output_dir
+        .join(format!("{}.{}.iibsp", prefix, enzyme.name));
     let (write_tx, writer_handle) = spawn_sample_writer(output_path);
 
     // Shared statistics: accumulated across files
@@ -848,20 +979,45 @@ fn extract_shotgun(
         if let Some(merged_path) = merged.as_ref() {
             tracing::info!("Extracting file: {}", merged_path.display());
             return stream_file(merged_path, BATCH_MAX_BYTES, |batch| {
-                process_shotgun_batch(batch, enzyme, qc, scope, &write_tx, &input_sequences, &tag_count)
+                process_shotgun_batch(
+                    batch,
+                    enzyme,
+                    qc,
+                    scope,
+                    &write_tx,
+                    &input_sequences,
+                    &tag_count,
+                )
             });
         }
         if inputs.len() == 2 {
             // Paired: read R1/R2 in lockstep so a fragment seen by both mates
             // contributes its tags once.
             return stream_paired(&inputs[0], &inputs[1], |b1, b2| {
-                process_shotgun_pair_batch(b1, b2, enzyme, qc, scope, &write_tx, &input_sequences, &tag_count)
+                process_shotgun_pair_batch(
+                    b1,
+                    b2,
+                    enzyme,
+                    qc,
+                    scope,
+                    &write_tx,
+                    &input_sequences,
+                    &tag_count,
+                )
             });
         }
         for input_path in inputs {
             tracing::info!("Extracting file: {}", input_path.display());
             stream_file(input_path, BATCH_MAX_BYTES, |batch| {
-                process_shotgun_batch(batch, enzyme, qc, scope, &write_tx, &input_sequences, &tag_count)
+                process_shotgun_batch(
+                    batch,
+                    enzyme,
+                    qc,
+                    scope,
+                    &write_tx,
+                    &input_sequences,
+                    &tag_count,
+                )
             })?;
         }
         Ok(())
@@ -873,14 +1029,20 @@ fn extract_shotgun(
     // The merged FASTQ is a scratch file; remove it whether or not we succeeded.
     if let Some(merged_path) = merged.as_ref() {
         if let Err(e) = std::fs::remove_file(merged_path) {
-            tracing::warn!("Failed to remove PEAR intermediate {}: {}", merged_path.display(), e);
+            tracing::warn!(
+                "Failed to remove PEAR intermediate {}: {}",
+                merged_path.display(),
+                e
+            );
         }
     }
 
     consumer_result?;
     writer_result?;
 
-    let stat_path = args.output_dir.join(format!("{}.{}.stat.tsv", prefix, enzyme.name));
+    let stat_path = args
+        .output_dir
+        .join(format!("{}.{}.stat.tsv", prefix, enzyme.name));
     io_utils::write_read_stats(
         &stat_path,
         prefix,
@@ -903,14 +1065,19 @@ fn process_shotgun_batch(
 ) -> Result<()> {
     count_seq.fetch_add(batch.len(), Ordering::Relaxed);
 
-    let results: Vec<Hash> = batch.par_iter().flat_map(|record| {
-        let mut tags = Vec::new();
-        read_tag_hashes(record, enzyme, qc, scope, &mut tags);
-        tags
-    }).collect();
+    let results: Vec<Hash> = batch
+        .par_iter()
+        .flat_map(|record| {
+            let mut tags = Vec::new();
+            read_tag_hashes(record, enzyme, qc, scope, &mut tags);
+            tags
+        })
+        .collect();
 
     count_tag.fetch_add(results.len(), Ordering::Relaxed);
-    if !results.is_empty() { tx.send(results)?; }
+    if !results.is_empty() {
+        tx.send(results)?;
+    }
     Ok(())
 }
 
@@ -926,16 +1093,22 @@ fn process_shotgun_pair_batch(
 ) -> Result<()> {
     count_seq.fetch_add(batch1.len() + batch2.len(), Ordering::Relaxed);
 
-    let results: Vec<Hash> = batch1.par_iter().zip(batch2.par_iter()).flat_map(|(r1, r2)| {
-        let mut tags1 = Vec::new();
-        read_tag_hashes(r1, enzyme, qc, scope, &mut tags1);
-        let mut tags2 = Vec::new();
-        read_tag_hashes(r2, enzyme, qc, scope, &mut tags2);
-        merge_pair_tags(tags1, tags2)
-    }).collect();
+    let results: Vec<Hash> = batch1
+        .par_iter()
+        .zip(batch2.par_iter())
+        .flat_map(|(r1, r2)| {
+            let mut tags1 = Vec::new();
+            read_tag_hashes(r1, enzyme, qc, scope, &mut tags1);
+            let mut tags2 = Vec::new();
+            read_tag_hashes(r2, enzyme, qc, scope, &mut tags2);
+            merge_pair_tags(tags1, tags2)
+        })
+        .collect();
 
     count_tag.fetch_add(results.len(), Ordering::Relaxed);
-    if !results.is_empty() { tx.send(results)?; }
+    if !results.is_empty() {
+        tx.send(results)?;
+    }
     Ok(())
 }
 
@@ -950,11 +1123,15 @@ fn run_pear_and_combine(
     let base = args.output_dir.join(format!("{}.{}", prefix, enzyme.name));
     // Paths are passed as OsStr, so non-UTF-8 paths work instead of panicking.
     let output = Command::new(&args.pear_bin)
-        .arg("-f").arg(r1)
-        .arg("-r").arg(r2)
+        .arg("-f")
+        .arg(r1)
+        .arg("-r")
+        .arg(r2)
         .arg("-e")
-        .arg("-o").arg(&base)
-        .arg("-j").arg(args.pear_threads.to_string())
+        .arg("-o")
+        .arg(&base)
+        .arg("-j")
+        .arg(args.pear_threads.to_string())
         .output()
         .with_context(|| format!("Failed to run PEAR ({})", args.pear_bin))?;
     if !output.status.success() {
@@ -966,16 +1143,31 @@ fn run_pear_and_combine(
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    let pear_fastq = args.output_dir.join(format!("{}.{}.pear.fastq", prefix, enzyme.name));
+    let pear_fastq = args
+        .output_dir
+        .join(format!("{}.{}.pear.fastq", prefix, enzyme.name));
     {
         let mut out = File::create(&pear_fastq)?;
-        for suffix in [".assembled.fastq", ".unassembled.forward.fastq", ".unassembled.reverse.fastq"] {
-             let p = args.output_dir.join(format!("{}.{}{}", prefix, enzyme.name, suffix));
-             if p.exists() { std::io::copy(&mut File::open(&p)?, &mut out)?; std::fs::remove_file(p)?; }
+        for suffix in [
+            ".assembled.fastq",
+            ".unassembled.forward.fastq",
+            ".unassembled.reverse.fastq",
+        ] {
+            let p = args
+                .output_dir
+                .join(format!("{}.{}{}", prefix, enzyme.name, suffix));
+            if p.exists() {
+                std::io::copy(&mut File::open(&p)?, &mut out)?;
+                std::fs::remove_file(p)?;
+            }
         }
     }
-    let discarded = args.output_dir.join(format!("{}.{}.discarded.fastq", prefix, enzyme.name));
-    if discarded.exists() { std::fs::remove_file(discarded)?; }
+    let discarded = args
+        .output_dir
+        .join(format!("{}.{}.discarded.fastq", prefix, enzyme.name));
+    if discarded.exists() {
+        std::fs::remove_file(discarded)?;
+    }
     Ok(pear_fastq)
 }
 
@@ -999,7 +1191,9 @@ fn extract_single_tag(
     inputs: &[PathBuf],
     prefix: &str,
 ) -> Result<()> {
-    let output_path = args.output_dir.join(format!("{}.{}.iibsp", prefix, enzyme.name));
+    let output_path = args
+        .output_dir
+        .join(format!("{}.{}.iibsp", prefix, enzyme.name));
     let (write_tx, writer_handle) = spawn_sample_writer(output_path);
 
     let input_sequences = Arc::new(AtomicUsize::new(0));
@@ -1017,8 +1211,16 @@ fn extract_single_tag(
             );
             return stream_paired(&inputs[0], &inputs[1], |b1, b2| {
                 process_single_tag_pair_batch(
-                    b1, b2, enzyme, qc, scope, &write_tx,
-                    &input_sequences, &enzyme_reads, &qc_passed, &tag_count,
+                    b1,
+                    b2,
+                    enzyme,
+                    qc,
+                    scope,
+                    &write_tx,
+                    &input_sequences,
+                    &enzyme_reads,
+                    &qc_passed,
+                    &tag_count,
                 )
             });
         }
@@ -1026,8 +1228,15 @@ fn extract_single_tag(
             tracing::info!("Extracting file: {}", input_path.display());
             stream_file(input_path, BATCH_MAX_BYTES, |batch| {
                 process_single_tag_batch(
-                    batch, enzyme, qc, scope, &write_tx,
-                    &input_sequences, &enzyme_reads, &qc_passed, &tag_count,
+                    batch,
+                    enzyme,
+                    qc,
+                    scope,
+                    &write_tx,
+                    &input_sequences,
+                    &enzyme_reads,
+                    &qc_passed,
+                    &tag_count,
                 )
             })?;
         }
@@ -1039,16 +1248,33 @@ fn extract_single_tag(
     consumer_result?;
     writer_result?;
 
-    let stat_path = args.output_dir.join(format!("{}.{}.stat.tsv", prefix, enzyme.name));
+    let stat_path = args
+        .output_dir
+        .join(format!("{}.{}.stat.tsv", prefix, enzyme.name));
     let seqs = input_sequences.load(Ordering::Relaxed);
     let passed = qc_passed.load(Ordering::Relaxed);
     let mut stat_file = File::create(&stat_path)
         .with_context(|| format!("Failed to write sample statistics: {}", stat_path.display()))?;
-    writeln!(stat_file, "sample\tenzyme\tinput_reads_num\tenzyme_reads_num\tqc_reads_num\ttag_count\tpercent")?;
-    let percent = if seqs > 0 { (passed as f64 / seqs as f64) * 100.0 } else { 0.0 };
-    writeln!(stat_file, "{}\t{}\t{}\t{}\t{}\t{}\t{:.2}%",
-        prefix, enzyme.name, seqs, enzyme_reads.load(Ordering::Relaxed), passed,
-        tag_count.load(Ordering::Relaxed), percent)?;
+    writeln!(
+        stat_file,
+        "sample\tenzyme\tinput_reads_num\tenzyme_reads_num\tqc_reads_num\ttag_count\tpercent"
+    )?;
+    let percent = if seqs > 0 {
+        (passed as f64 / seqs as f64) * 100.0
+    } else {
+        0.0
+    };
+    writeln!(
+        stat_file,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{:.2}%",
+        prefix,
+        enzyme.name,
+        seqs,
+        enzyme_reads.load(Ordering::Relaxed),
+        passed,
+        tag_count.load(Ordering::Relaxed),
+        percent
+    )?;
 
     Ok(())
 }
@@ -1064,8 +1290,12 @@ fn single_tag_outcome(
     sequence.make_ascii_uppercase();
 
     if scope == QcScope::Read {
-        if !qc.check_n(&sequence) { return SingleTagOutcome::QcFailed; }
-        if !qc.check_quality(&record.qual) { return SingleTagOutcome::QcFailed; }
+        if !qc.check_n(&sequence) {
+            return SingleTagOutcome::QcFailed;
+        }
+        if !qc.check_quality(&record.qual) {
+            return SingleTagOutcome::QcFailed;
+        }
     }
 
     // Delegate to Enzyme::find_first_tag, which tries each pattern (fwd
@@ -1086,9 +1316,13 @@ fn single_tag_outcome(
     let window = &sequence[offset..offset + len];
 
     if scope == QcScope::Tag {
-        if !qc.check_n(window) { return SingleTagOutcome::QcFailed; }
+        if !qc.check_n(window) {
+            return SingleTagOutcome::QcFailed;
+        }
         let qual_window = record.qual.get(offset..offset + len).unwrap_or(&[]);
-        if !qc.check_quality(qual_window) { return SingleTagOutcome::QcFailed; }
+        if !qc.check_quality(qual_window) {
+            return SingleTagOutcome::QcFailed;
+        }
     }
 
     SingleTagOutcome::Passed(canonical_hash(window))
@@ -1141,7 +1375,9 @@ fn process_single_tag_batch(
     tally_single_tag(outcomes, count_enz, count_qc, &mut results);
 
     count_tag.fetch_add(results.len(), Ordering::Relaxed);
-    if !results.is_empty() { tx.send(results)?; }
+    if !results.is_empty() {
+        tx.send(results)?;
+    }
     Ok(())
 }
 
@@ -1169,9 +1405,13 @@ fn process_single_tag_pair_batch(
             let o1 = single_tag_outcome(r1, enzyme, qc, scope);
             let o2 = single_tag_outcome(r2, enzyme, qc, scope);
             let mut tags1 = Vec::new();
-            if let SingleTagOutcome::Passed(h) = o1 { tags1.push(h); }
+            if let SingleTagOutcome::Passed(h) = o1 {
+                tags1.push(h);
+            }
             let mut tags2 = Vec::new();
-            if let SingleTagOutcome::Passed(h) = o2 { tags2.push(h); }
+            if let SingleTagOutcome::Passed(h) = o2 {
+                tags2.push(h);
+            }
             (o1, o2, merge_pair_tags(tags1, tags2))
         })
         .collect();
@@ -1184,7 +1424,10 @@ fn process_single_tag_pair_batch(
             match outcome {
                 SingleTagOutcome::NoSite => {}
                 SingleTagOutcome::QcFailed => enz += 1,
-                SingleTagOutcome::Passed(_) => { enz += 1; passed += 1; }
+                SingleTagOutcome::Passed(_) => {
+                    enz += 1;
+                    passed += 1;
+                }
             }
         }
         results.extend(tags);
@@ -1193,7 +1436,9 @@ fn process_single_tag_pair_batch(
     count_qc.fetch_add(passed, Ordering::Relaxed);
 
     count_tag.fetch_add(results.len(), Ordering::Relaxed);
-    if !results.is_empty() { tx.send(results)?; }
+    if !results.is_empty() {
+        tx.send(results)?;
+    }
     Ok(())
 }
 

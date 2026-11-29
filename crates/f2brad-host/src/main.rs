@@ -2,7 +2,11 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
-#[command(name = "f2brad-host", version, about = "Host genotyping for fast2bRAD-holo")]
+#[command(
+    name = "f2brad-host",
+    version,
+    about = "Host genotyping for fast2bRAD-holo"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

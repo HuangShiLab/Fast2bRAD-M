@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use indicatif::{ParallelProgressIterator, ProgressStyle};
 use needletail::parse_fastx_file;
@@ -66,7 +66,9 @@ struct GenomeResult {
 }
 
 pub fn run(args: CrossArgs) -> Result<()> {
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(args.threads).build_global();
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(args.threads)
+        .build_global();
 
     let enzyme = if let Ok(site_num) = args.enzyme_site.parse::<u8>() {
         enzyme_by_id(site_num).ok_or_else(|| anyhow!("Invalid enzyme ID"))?
@@ -74,18 +76,28 @@ pub fn run(args: CrossArgs) -> Result<()> {
         enzyme_by_name(&args.enzyme_site).ok_or_else(|| anyhow!("Invalid enzyme name"))?
     };
 
-    std::fs::create_dir_all(&args.output_dir)
-        .with_context(|| format!("Failed to create output directory: {}", args.output_dir.display()))?;
+    std::fs::create_dir_all(&args.output_dir).with_context(|| {
+        format!(
+            "Failed to create output directory: {}",
+            args.output_dir.display()
+        )
+    })?;
 
     tracing::info!("Loading human tags from {}", args.human_tags.display());
     let human_tags = load_human_tags(&args.human_tags)?;
     tracing::info!("Loaded {} human tags", human_tags.len());
 
     let max_mismatch = args.max_mismatch.max(1).min(3);
-    tracing::info!("Building human tag index for Hamming distance <= {}", max_mismatch);
+    tracing::info!(
+        "Building human tag index for Hamming distance <= {}",
+        max_mismatch
+    );
     let index = HumanTagIndex::new(&human_tags, max_mismatch);
 
-    tracing::info!("Reading microbial genome list from {}", args.genome_list.display());
+    tracing::info!(
+        "Reading microbial genome list from {}",
+        args.genome_list.display()
+    );
     let genomes = read_genome_list(&args.genome_list)?;
     tracing::info!("Loaded {} genome entries", genomes.len());
 
@@ -101,31 +113,31 @@ pub fn run(args: CrossArgs) -> Result<()> {
     let merged: GenomeResult = genomes
         .par_iter()
         .progress_with(pb)
-        .fold(
-            GenomeResult::default,
-            |mut acc, (species, path)| {
-                process_microbial_genome(species, path, &index, max_mismatch, enzyme, &mut acc);
-                acc
-            },
-        )
-        .reduce(
-            GenomeResult::default,
-            |mut a, b| {
-                a.total_tags += b.total_tags;
-                a.unique_tags.extend(b.unique_tags);
-                a.collisions.extend(b.collisions);
-                a
-            },
-        );
+        .fold(GenomeResult::default, |mut acc, (species, path)| {
+            process_microbial_genome(species, path, &index, max_mismatch, enzyme, &mut acc);
+            acc
+        })
+        .reduce(GenomeResult::default, |mut a, b| {
+            a.total_tags += b.total_tags;
+            a.unique_tags.extend(b.unique_tags);
+            a.collisions.extend(b.collisions);
+            a
+        });
 
     // Aggregate collisions.
     let mut species_counts: HashMap<String, [usize; 4]> = HashMap::new();
     let mut human_mask: HashSet<Hash> = HashSet::new();
     let mut microbe_mask: HashSet<Vec<u8>> = HashSet::new();
-    let collisions_path = args.output_dir.join(format!("collisions.{}.{}.tsv", enzyme.name, max_mismatch));
+    let collisions_path = args
+        .output_dir
+        .join(format!("collisions.{}.{}.tsv", enzyme.name, max_mismatch));
     {
-        let file = File::create(&collisions_path)
-            .with_context(|| format!("Failed to create collisions file: {}", collisions_path.display()))?;
+        let file = File::create(&collisions_path).with_context(|| {
+            format!(
+                "Failed to create collisions file: {}",
+                collisions_path.display()
+            )
+        })?;
         let mut writer = BufWriter::new(file);
         writeln!(writer, "human_hash\tspecies\tdistance\tmicrobe_canonical")?;
         for rec in &merged.collisions {
@@ -145,14 +157,26 @@ pub fn run(args: CrossArgs) -> Result<()> {
     }
 
     // Write species summary.
-    let summary_path = args.output_dir.join(format!("species_summary.{}.{}.tsv", enzyme.name, max_mismatch));
+    let summary_path = args.output_dir.join(format!(
+        "species_summary.{}.{}.tsv",
+        enzyme.name, max_mismatch
+    ));
     {
-        let file = File::create(&summary_path)
-            .with_context(|| format!("Failed to create summary file: {}", summary_path.display()))?;
+        let file = File::create(&summary_path).with_context(|| {
+            format!("Failed to create summary file: {}", summary_path.display())
+        })?;
         let mut writer = BufWriter::new(file);
-        writeln!(writer, "species\tcollisions_0\tcollisions_1\tcollisions_2\tcollisions_total")?;
+        writeln!(
+            writer,
+            "species\tcollisions_0\tcollisions_1\tcollisions_2\tcollisions_total"
+        )?;
         let mut species_vec: Vec<_> = species_counts.iter().collect();
-        species_vec.sort_by(|a, b| b.1[0..=max_mismatch].iter().sum::<usize>().cmp(&a.1[0..=max_mismatch].iter().sum::<usize>()));
+        species_vec.sort_by(|a, b| {
+            b.1[0..=max_mismatch]
+                .iter()
+                .sum::<usize>()
+                .cmp(&a.1[0..=max_mismatch].iter().sum::<usize>())
+        });
         for (species, counts) in species_vec {
             writeln!(
                 writer,
@@ -167,10 +191,16 @@ pub fn run(args: CrossArgs) -> Result<()> {
     }
 
     // Write human masking list.
-    let human_mask_path = args.output_dir.join(format!("human_mask.{}.{}.txt", enzyme.name, max_mismatch));
+    let human_mask_path = args
+        .output_dir
+        .join(format!("human_mask.{}.{}.txt", enzyme.name, max_mismatch));
     {
-        let file = File::create(&human_mask_path)
-            .with_context(|| format!("Failed to create human mask file: {}", human_mask_path.display()))?;
+        let file = File::create(&human_mask_path).with_context(|| {
+            format!(
+                "Failed to create human mask file: {}",
+                human_mask_path.display()
+            )
+        })?;
         let mut writer = BufWriter::new(file);
         for hash in &human_mask {
             writeln!(writer, "{:016x}", hash)?;
@@ -179,10 +209,16 @@ pub fn run(args: CrossArgs) -> Result<()> {
 
     // Write microbial masking list (tags that should be excluded from the
     // microbial database because they are indistinguishable from human tags).
-    let microbe_mask_path = args.output_dir.join(format!("microbe_mask.{}.{}.txt", enzyme.name, max_mismatch));
+    let microbe_mask_path = args
+        .output_dir
+        .join(format!("microbe_mask.{}.{}.txt", enzyme.name, max_mismatch));
     {
-        let file = File::create(&microbe_mask_path)
-            .with_context(|| format!("Failed to create microbe mask file: {}", microbe_mask_path.display()))?;
+        let file = File::create(&microbe_mask_path).with_context(|| {
+            format!(
+                "Failed to create microbe mask file: {}",
+                microbe_mask_path.display()
+            )
+        })?;
         let mut writer = BufWriter::new(file);
         for canonical in &microbe_mask {
             writeln!(writer, "{}", String::from_utf8_lossy(canonical))?;
@@ -190,21 +226,40 @@ pub fn run(args: CrossArgs) -> Result<()> {
     }
 
     // Write cross summary.
-    let cross_summary_path = args.output_dir.join(format!("cross_summary.{}.{}.txt", enzyme.name, max_mismatch));
+    let cross_summary_path = args.output_dir.join(format!(
+        "cross_summary.{}.{}.txt",
+        enzyme.name, max_mismatch
+    ));
     {
-        let file = File::create(&cross_summary_path)
-            .with_context(|| format!("Failed to create cross summary file: {}", cross_summary_path.display()))?;
+        let file = File::create(&cross_summary_path).with_context(|| {
+            format!(
+                "Failed to create cross summary file: {}",
+                cross_summary_path.display()
+            )
+        })?;
         let mut writer = BufWriter::new(file);
         writeln!(writer, "total_microbial_tags\t{}", merged.total_tags)?;
-        writeln!(writer, "unique_microbial_tags\t{}", merged.unique_tags.len())?;
+        writeln!(
+            writer,
+            "unique_microbial_tags\t{}",
+            merged.unique_tags.len()
+        )?;
         writeln!(writer, "unique_human_tags_masked\t{}", human_mask.len())?;
-        writeln!(writer, "unique_microbial_tags_masked\t{}", microbe_mask.len())?;
+        writeln!(
+            writer,
+            "unique_microbial_tags_masked\t{}",
+            microbe_mask.len()
+        )?;
         let microbe_mask_fraction = if merged.unique_tags.is_empty() {
             0.0
         } else {
             microbe_mask.len() as f64 / merged.unique_tags.len() as f64
         };
-        writeln!(writer, "microbial_mask_fraction\t{:.6}", microbe_mask_fraction)?;
+        writeln!(
+            writer,
+            "microbial_mask_fraction\t{:.6}",
+            microbe_mask_fraction
+        )?;
     }
 
     tracing::info!(
@@ -305,7 +360,8 @@ fn process_microbial_genome(
             let tag_seq = &seq_bytes[offset..offset + len];
             let canonical = canonicalize(tag_seq);
             out.total_tags += 1;
-            out.unique_tags.insert(f2brad_core::extract::canonical_hash(&canonical));
+            out.unique_tags
+                .insert(f2brad_core::extract::canonical_hash(&canonical));
             if let Some((distance, human_hash)) = index.find_collision(&canonical, max_mismatch) {
                 out.collisions.push(CollisionRecord {
                     species: species.to_string(),
@@ -321,7 +377,11 @@ fn process_microbial_genome(
 fn canonicalize(seq: &[u8]) -> Vec<u8> {
     let fwd = seq.to_vec();
     let rc = reverse_complement(&fwd);
-    if fwd <= rc { fwd } else { rc }
+    if fwd <= rc {
+        fwd
+    } else {
+        rc
+    }
 }
 
 fn reverse_complement(seq: &[u8]) -> Vec<u8> {
@@ -449,7 +509,13 @@ mod tests {
         let tag = bcgi_tag();
         for name in ["g1.fna", "g2.fna"] {
             let mut f = File::create(tmp.join(name)).unwrap();
-            writeln!(f, ">c1\n{}{}", String::from_utf8_lossy(&tag), String::from_utf8_lossy(&tag)).unwrap();
+            writeln!(
+                f,
+                ">c1\n{}{}",
+                String::from_utf8_lossy(&tag),
+                String::from_utf8_lossy(&tag)
+            )
+            .unwrap();
         }
         let enzyme = enzyme_by_name("BcgI").unwrap();
         let index = human_index(2);
@@ -461,7 +527,11 @@ mod tests {
         }
 
         assert_eq!(acc.total_tags, 4, "4 tag occurrences across 2 genomes");
-        assert_eq!(acc.unique_tags.len(), 1, "identical tags must dedup to 1 unique entry");
+        assert_eq!(
+            acc.unique_tags.len(),
+            1,
+            "identical tags must dedup to 1 unique entry"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

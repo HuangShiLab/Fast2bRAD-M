@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
@@ -13,16 +13,20 @@ use needletail::parse_fastx_file;
 use rayon::prelude::*;
 use tracing;
 
-use f2brad_core::enzymes::{Enzyme, enzyme_by_id, enzyme_by_name};
+use f2brad_core::enzymes::{enzyme_by_id, enzyme_by_name, Enzyme};
 use f2brad_core::extract::Hash;
 use f2brad_core::io_utils::{open_compact_reader, write_sample_tag_header};
 use f2brad_host::genotype::{
-    add_match_to_pileup, extract_matches, load_host_db, write_bimbam, write_vcf,
-    HostDb, Pileup, ReadMatch,
+    add_match_to_pileup, extract_matches, load_host_db, write_bimbam, write_vcf, HostDb, Pileup,
+    ReadMatch,
 };
 
 #[derive(Parser, Debug)]
-#[command(name = "f2brad-holo", version, about = "One-pass holo driver for fast2bRAD")]
+#[command(
+    name = "f2brad-holo",
+    version,
+    about = "One-pass holo driver for fast2bRAD"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -126,7 +130,9 @@ mod classify {
     use super::*;
 
     pub fn run(args: ClassifyArgs) -> Result<()> {
-        let _ = rayon::ThreadPoolBuilder::new().num_threads(args.threads).build_global();
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(args.threads)
+            .build_global();
 
         let enzyme = if let Ok(site_num) = args.enzyme_site.parse::<u8>() {
             enzyme_by_id(site_num).ok_or_else(|| anyhow!("Invalid enzyme ID"))?
@@ -134,8 +140,12 @@ mod classify {
             enzyme_by_name(&args.enzyme_site).ok_or_else(|| anyhow!("Invalid enzyme name"))?
         };
 
-        std::fs::create_dir_all(&args.output_dir)
-            .with_context(|| format!("Failed to create output directory: {}", args.output_dir.display()))?;
+        std::fs::create_dir_all(&args.output_dir).with_context(|| {
+            format!(
+                "Failed to create output directory: {}",
+                args.output_dir.display()
+            )
+        })?;
 
         let max_mismatch = args.host_max_mismatch.max(1).min(3);
 
@@ -144,17 +154,21 @@ mod classify {
         tracing::info!("Loaded {} host tags", host_db.loci.len());
 
         let tax_level_idx = taxonomy_level_index(&args.taxonomy_level)?;
-        let taxonomy: Option<HashMap<String, Vec<String>>> = if let Some(db_dir) = &args.microbe_db_dir {
-            let tax_path = db_dir.join("abfh_classify_with_speciename.txt.gz");
-            if tax_path.exists() {
-                Some(load_taxonomy(&tax_path)?)
+        let taxonomy: Option<HashMap<String, Vec<String>>> =
+            if let Some(db_dir) = &args.microbe_db_dir {
+                let tax_path = db_dir.join("abfh_classify_with_speciename.txt.gz");
+                if tax_path.exists() {
+                    Some(load_taxonomy(&tax_path)?)
+                } else {
+                    tracing::warn!(
+                        "Taxonomy file not found at {}; taxon counts disabled",
+                        tax_path.display()
+                    );
+                    None
+                }
             } else {
-                tracing::warn!("Taxonomy file not found at {}; taxon counts disabled", tax_path.display());
                 None
-            }
-        } else {
-            None
-        };
+            };
 
         let exclude_gcfs: HashSet<String> = if args.exclude_human {
             match &taxonomy {
@@ -163,7 +177,8 @@ mod classify {
                     let human_gcfs: HashSet<String> = tax
                         .iter()
                         .filter(|(_, ranks)| {
-                            ranks.get(species_idx)
+                            ranks
+                                .get(species_idx)
                                 .map(|s| s.eq_ignore_ascii_case("human"))
                                 .unwrap_or(false)
                         })
@@ -176,7 +191,9 @@ mod classify {
                     human_gcfs
                 }
                 None => {
-                    tracing::warn!("--exclude-human requires --microbe-db-dir with a taxonomy file; ignoring");
+                    tracing::warn!(
+                        "--exclude-human requires --microbe-db-dir with a taxonomy file; ignoring"
+                    );
                     HashSet::new()
                 }
             }
@@ -208,7 +225,9 @@ mod classify {
         let samples = if let Some(list_path) = &args.sample_list {
             parse_sample_list(list_path)?
         } else {
-            let r1 = args.r1.as_ref()
+            let r1 = args
+                .r1
+                .as_ref()
                 .ok_or_else(|| anyhow!("--r1 is required when --sample-list is not provided"))?;
             vec![SampleEntry {
                 name: args.sample_name.clone(),
@@ -233,8 +252,12 @@ mod classify {
             .par_iter()
             .map(|sample| {
                 let sample_output = output_dir.join(&sample.name);
-                std::fs::create_dir_all(&sample_output)
-                    .with_context(|| format!("Failed to create sample directory: {}", sample_output.display()))?;
+                std::fs::create_dir_all(&sample_output).with_context(|| {
+                    format!(
+                        "Failed to create sample directory: {}",
+                        sample_output.display()
+                    )
+                })?;
                 process_one_sample(
                     &sample.name,
                     &sample.r1,
@@ -290,7 +313,10 @@ mod classify {
             }
             let parts: Vec<&str> = line.split('\t').collect();
             if parts.len() < 2 {
-                bail!("Invalid sample list line {}: expected at least 2 columns", i + 1);
+                bail!(
+                    "Invalid sample list line {}: expected at least 2 columns",
+                    i + 1
+                );
             }
             samples.push(SampleEntry {
                 name: parts[0].to_string(),
@@ -327,8 +353,9 @@ mod classify {
         let iibsp_path = output_dir.join(format!("{}.iibsp.gz", sample_name));
         let mut iibsp_sink: std::io::Sink = std::io::sink();
         let mut iibsp_encoder: Option<GzEncoder<BufWriter<File>>> = if output_iibsp {
-            let iibsp_file = File::create(&iibsp_path)
-                .with_context(|| format!("Failed to create iibsp output: {}", iibsp_path.display()))?;
+            let iibsp_file = File::create(&iibsp_path).with_context(|| {
+                format!("Failed to create iibsp output: {}", iibsp_path.display())
+            })?;
             let iibsp_buf = BufWriter::with_capacity(128 * 1024, iibsp_file);
             let mut enc = GzEncoder::new(iibsp_buf, Compression::default());
             write_sample_tag_header(&mut enc)?;
@@ -438,7 +465,11 @@ mod classify {
         writeln!(writer, "both\t{}", stats.both)?;
         writeln!(writer, "neither\t{}", stats.neither)?;
         writeln!(writer, "host_fraction\t{:.6}", host_fraction)?;
-        writeln!(writer, "microbial_hashes_observed\t{}", stats.microbe_hashes_observed)?;
+        writeln!(
+            writer,
+            "microbial_hashes_observed\t{}",
+            stats.microbe_hashes_observed
+        )?;
         writer.flush()?;
         tracing::info!("[{}] Wrote {}", sample_name, out_path.display());
 
@@ -511,8 +542,12 @@ mod classify {
     }
 
     fn taxonomy_level_index(level: &str) -> Result<usize> {
-        let valid = ["kingdom", "phylum", "class", "order", "family", "genus", "species", "strain"];
-        valid.iter().position(|&x| x.eq_ignore_ascii_case(level))
+        let valid = [
+            "kingdom", "phylum", "class", "order", "family", "genus", "species", "strain",
+        ];
+        valid
+            .iter()
+            .position(|&x| x.eq_ignore_ascii_case(level))
             .ok_or_else(|| anyhow!("Invalid taxonomy level: {}", level))
     }
 
@@ -558,7 +593,8 @@ mod classify {
         let mut fragment_hashes: HashSet<Hash> = HashSet::new();
         let mut best_host: HashMap<usize, ReadMatch> = HashMap::new();
         while let Some(record) = reader.next() {
-            let record = record.with_context(|| format!("Failed to read record from {}", path.display()))?;
+            let record =
+                record.with_context(|| format!("Failed to read record from {}", path.display()))?;
             let seq = record.seq();
             let qual = record.qual();
             // Uppercase once per read; host extraction and microbial hashing both
@@ -567,9 +603,20 @@ mod classify {
             fragment_hashes.clear();
             best_host.clear();
             let fragment_tags = classify_fragment(
-                &seq_upper, qual, enzyme, host_db, gcf_table, hash_to_gcfs,
-                microbe_mask, taxonomy, tax_level_idx, max_mismatch,
-                gcf_counts, taxon_counts, &mut fragment_hashes, &mut best_host,
+                &seq_upper,
+                qual,
+                enzyme,
+                host_db,
+                gcf_table,
+                hash_to_gcfs,
+                microbe_mask,
+                taxonomy,
+                tax_level_idx,
+                max_mismatch,
+                gcf_counts,
+                taxon_counts,
+                &mut fragment_hashes,
+                &mut best_host,
             )?;
             // Single-end: one read per fragment, so the per-fragment host dedup
             // drains immediately.
@@ -619,8 +666,12 @@ mod classify {
             match (rec1, rec2) {
                 (None, None) => break,
                 (Some(r1), Some(r2)) => {
-                    let r1 = r1.with_context(|| format!("Failed to read record from {}", path1.display()))?;
-                    let r2 = r2.with_context(|| format!("Failed to read record from {}", path2.display()))?;
+                    let r1 = r1.with_context(|| {
+                        format!("Failed to read record from {}", path1.display())
+                    })?;
+                    let r2 = r2.with_context(|| {
+                        format!("Failed to read record from {}", path2.display())
+                    })?;
 
                     fragment_hashes.clear();
                     best_host.clear();
@@ -629,14 +680,36 @@ mod classify {
                     let seq1_upper = r1.seq().to_ascii_uppercase();
                     let seq2_upper = r2.seq().to_ascii_uppercase();
                     let t1 = classify_fragment(
-                        &seq1_upper, r1.qual(), enzyme, host_db, gcf_table,
-                        hash_to_gcfs, microbe_mask, taxonomy, tax_level_idx, max_mismatch,
-                        gcf_counts, taxon_counts, &mut fragment_hashes, &mut best_host,
+                        &seq1_upper,
+                        r1.qual(),
+                        enzyme,
+                        host_db,
+                        gcf_table,
+                        hash_to_gcfs,
+                        microbe_mask,
+                        taxonomy,
+                        tax_level_idx,
+                        max_mismatch,
+                        gcf_counts,
+                        taxon_counts,
+                        &mut fragment_hashes,
+                        &mut best_host,
                     )?;
                     let t2 = classify_fragment(
-                        &seq2_upper, r2.qual(), enzyme, host_db, gcf_table,
-                        hash_to_gcfs, microbe_mask, taxonomy, tax_level_idx, max_mismatch,
-                        gcf_counts, taxon_counts, &mut fragment_hashes, &mut best_host,
+                        &seq2_upper,
+                        r2.qual(),
+                        enzyme,
+                        host_db,
+                        gcf_table,
+                        hash_to_gcfs,
+                        microbe_mask,
+                        taxonomy,
+                        tax_level_idx,
+                        max_mismatch,
+                        gcf_counts,
+                        taxon_counts,
+                        &mut fragment_hashes,
+                        &mut best_host,
                     )?;
                     // Host tags are merged across both mates of a fragment
                     // (keeping the fewest mismatches per locus) before entering
@@ -650,7 +723,11 @@ mod classify {
                     }
                     stats.microbe_hashes_observed += fragment_hashes.len();
 
-                    update_stats(t1.is_host || t2.is_host, t1.is_microbe || t2.is_microbe, stats);
+                    update_stats(
+                        t1.is_host || t2.is_host,
+                        t1.is_microbe || t2.is_microbe,
+                        stats,
+                    );
                     stats.fragments += 1;
                     n_pairs += 1;
                 }
@@ -741,7 +818,10 @@ mod classify {
             }
         }
 
-        Ok(FragmentTags { is_host, is_microbe })
+        Ok(FragmentTags {
+            is_host,
+            is_microbe,
+        })
     }
 
     fn update_stats(is_host: bool, is_microbe: bool, stats: &mut ClassifyStats) {
@@ -753,7 +833,11 @@ mod classify {
         }
     }
 
-    fn write_count_table(path: &PathBuf, label: &str, counts: &HashMap<String, usize>) -> Result<()> {
+    fn write_count_table(
+        path: &PathBuf,
+        label: &str,
+        counts: &HashMap<String, usize>,
+    ) -> Result<()> {
         let file = File::create(path)
             .with_context(|| format!("Failed to create count table: {}", path.display()))?;
         let mut writer = BufWriter::new(file);

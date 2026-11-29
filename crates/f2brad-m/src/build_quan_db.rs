@@ -1,20 +1,20 @@
-use anyhow::{bail, Context, Result, anyhow};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::Parser;
 // use flate2::write::GzEncoder; // Removed
 // use flate2::Compression;      // Removed
 use fxhash::{FxHashMap, FxHashSet, FxHasher};
 use indicatif::ProgressBar;
 use needletail::parse_fastx_file;
+use rayon::prelude::*;
 use std::fs::File;
 use std::hash::Hasher;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
-use rayon::prelude::*;
 use tracing;
 
-use f2brad_core::enzymes::{Enzyme, enzyme_by_id, enzyme_by_name};
+use f2brad_core::enzymes::{enzyme_by_id, enzyme_by_name, Enzyme};
 use f2brad_core::io_utils;
 
 pub type Hash = u64;
@@ -65,41 +65,78 @@ pub struct BuildQuanDbArgs {
 
     // ── Tag Source (provide exactly one) ──
     /// Pre-built enzyme intermediate file (typically from build-qual-db). Mutually exclusive with --pre-digested-dir
-    #[arg(short = 'e', long = "enzyme-file", conflicts_with = "pre_digested_dir", help_heading = "Tag Source (provide one)")]
+    #[arg(
+        short = 'e',
+        long = "enzyme-file",
+        conflicts_with = "pre_digested_dir",
+        help_heading = "Tag Source (provide one)"
+    )]
     pub enzyme_file: Option<PathBuf>,
     /// Directory containing per-genome pre-digested .iibdb files. Mutually exclusive with -e
-    #[arg(long = "pre-digested-dir", conflicts_with = "enzyme_file", help_heading = "Tag Source (provide one)")]
+    #[arg(
+        long = "pre-digested-dir",
+        conflicts_with = "enzyme_file",
+        help_heading = "Tag Source (provide one)"
+    )]
     pub pre_digested_dir: Option<PathBuf>,
 
     // ── Options ──
     /// Remove redundant (shared) tags across taxa (yes/no)
-    #[arg(short = 'r', long = "remove-redundant", default_value = "no", help_heading = "Options")]
+    #[arg(
+        short = 'r',
+        long = "remove-redundant",
+        default_value = "no",
+        help_heading = "Options"
+    )]
     pub remove_redundant: String,
 
     // ── Performance ──
     /// Number of parallel threads
-    #[arg(short = 'j', long = "threads", default_value = "4", help_heading = "Performance")]
+    #[arg(
+        short = 'j',
+        long = "threads",
+        default_value = "4",
+        help_heading = "Performance"
+    )]
     pub threads: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TaxonomyLevel {
-    Kingdom = 1, Phylum = 2, Class = 3, Order = 4, Family = 5, Genus = 6, Species = 7, Strain = 8,
+    Kingdom = 1,
+    Phylum = 2,
+    Class = 3,
+    Order = 4,
+    Family = 5,
+    Genus = 6,
+    Species = 7,
+    Strain = 8,
 }
 
 impl TaxonomyLevel {
     fn from_str(s: &str) -> Result<Self> {
         match s {
-            "kingdom" => Ok(TaxonomyLevel::Kingdom), "phylum" => Ok(TaxonomyLevel::Phylum), "class" => Ok(TaxonomyLevel::Class),
-            "order" => Ok(TaxonomyLevel::Order), "family" => Ok(TaxonomyLevel::Family), "genus" => Ok(TaxonomyLevel::Genus),
-            "species" => Ok(TaxonomyLevel::Species), "strain" => Ok(TaxonomyLevel::Strain), _ => bail!("Invalid taxonomy level"),
+            "kingdom" => Ok(TaxonomyLevel::Kingdom),
+            "phylum" => Ok(TaxonomyLevel::Phylum),
+            "class" => Ok(TaxonomyLevel::Class),
+            "order" => Ok(TaxonomyLevel::Order),
+            "family" => Ok(TaxonomyLevel::Family),
+            "genus" => Ok(TaxonomyLevel::Genus),
+            "species" => Ok(TaxonomyLevel::Species),
+            "strain" => Ok(TaxonomyLevel::Strain),
+            _ => bail!("Invalid taxonomy level"),
         }
     }
     fn as_str(&self) -> &'static str {
         match self {
-            TaxonomyLevel::Kingdom => "kingdom", TaxonomyLevel::Phylum => "phylum", TaxonomyLevel::Class => "class",
-            TaxonomyLevel::Order => "order", TaxonomyLevel::Family => "family", TaxonomyLevel::Genus => "genus",
-            TaxonomyLevel::Species => "species", TaxonomyLevel::Strain => "strain",
+            TaxonomyLevel::Kingdom => "kingdom",
+            TaxonomyLevel::Phylum => "phylum",
+            TaxonomyLevel::Class => "class",
+            TaxonomyLevel::Order => "order",
+            TaxonomyLevel::Family => "family",
+            TaxonomyLevel::Genus => "genus",
+            TaxonomyLevel::Species => "species",
+            TaxonomyLevel::Strain => "strain",
         }
     }
 }
@@ -110,7 +147,9 @@ struct GenomeRecord {
 }
 
 pub fn run(args: BuildQuanDbArgs) -> Result<()> {
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(args.threads).build_global();
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(args.threads)
+        .build_global();
     let levels = parse_taxonomy_levels(&args.taxonomy_levels)?;
     let enzyme = if let Ok(site_num) = args.enzyme_site.parse::<u8>() {
         enzyme_by_id(site_num).ok_or_else(|| anyhow!("Invalid enzyme ID"))?
@@ -125,18 +164,34 @@ pub fn run(args: BuildQuanDbArgs) -> Result<()> {
     std::fs::create_dir_all(&args.output_dir)?;
     io_utils::write_classify_file(
         &args.output_dir,
-        genome_records.iter().map(|g| (g.gcf_id.as_str(), g.taxonomy.as_slice())),
+        genome_records
+            .iter()
+            .map(|g| (g.gcf_id.as_str(), g.taxonomy.as_slice())),
     )?;
     tracing::info!("Wrote taxonomy mapping: abfh_classify_with_speciename.txt.gz");
     let remove_redundant = args.remove_redundant.to_lowercase() == "yes";
 
     let intermediate_enzyme_file = digest_genomes_to_intermediate_file(
-        &genome_records, enzyme, &args.output_dir, args.enzyme_file.as_ref(), args.pre_digested_dir.as_ref()
+        &genome_records,
+        enzyme,
+        &args.output_dir,
+        args.enzyme_file.as_ref(),
+        args.pre_digested_dir.as_ref(),
     )?;
 
     for level in &levels {
-        tracing::info!("\n========== Building {}-level database (Hash mode) ==========", level.as_str());
-        build_database_for_level(&intermediate_enzyme_file, enzyme, &args.output_dir, *level, &genome_records, remove_redundant)?;
+        tracing::info!(
+            "\n========== Building {}-level database (Hash mode) ==========",
+            level.as_str()
+        );
+        build_database_for_level(
+            &intermediate_enzyme_file,
+            enzyme,
+            &args.output_dir,
+            *level,
+            &genome_records,
+            remove_redundant,
+        )?;
     }
     tracing::info!("\nAll done!");
     Ok(())
@@ -144,25 +199,46 @@ pub fn run(args: BuildQuanDbArgs) -> Result<()> {
 
 fn parse_taxonomy_levels(levels_str: &str) -> Result<Vec<TaxonomyLevel>> {
     if levels_str == "all" {
-        Ok(vec![TaxonomyLevel::Kingdom, TaxonomyLevel::Phylum, TaxonomyLevel::Class, TaxonomyLevel::Order, TaxonomyLevel::Family, TaxonomyLevel::Genus, TaxonomyLevel::Species, TaxonomyLevel::Strain])
+        Ok(vec![
+            TaxonomyLevel::Kingdom,
+            TaxonomyLevel::Phylum,
+            TaxonomyLevel::Class,
+            TaxonomyLevel::Order,
+            TaxonomyLevel::Family,
+            TaxonomyLevel::Genus,
+            TaxonomyLevel::Species,
+            TaxonomyLevel::Strain,
+        ])
     } else {
-        levels_str.split(',').map(|s| TaxonomyLevel::from_str(s.trim())).collect()
+        levels_str
+            .split(',')
+            .map(|s| TaxonomyLevel::from_str(s.trim()))
+            .collect()
     }
 }
 
-fn read_genome_list(list_path: &Path, levels: &[TaxonomyLevel]) -> Result<(Vec<GenomeRecord>, FxHashMap<String, usize>)> {
+fn read_genome_list(
+    list_path: &Path,
+    levels: &[TaxonomyLevel],
+) -> Result<(Vec<GenomeRecord>, FxHashMap<String, usize>)> {
     let file = File::open(list_path)?;
     let reader = BufReader::new(file);
     let mut genomes = Vec::new();
     let mut taxonomy_levels_map = FxHashMap::default();
-    for level in levels { taxonomy_levels_map.insert(level.as_str().to_string(), *level as usize); }
+    for level in levels {
+        taxonomy_levels_map.insert(level.as_str().to_string(), *level as usize);
+    }
     for line in reader.lines() {
         let line = line?;
         let trimmed_line = line.trim();
-        if trimmed_line.is_empty() || trimmed_line.starts_with('#') { continue; }
+        if trimmed_line.is_empty() || trimmed_line.starts_with('#') {
+            continue;
+        }
         let parts: Vec<&str> = trimmed_line.split('\t').collect();
         // Skip a header row.
-        if parts[0] == "accession" || parts[0] == "GCF_ID" { continue; }
+        if parts[0] == "accession" || parts[0] == "GCF_ID" {
+            continue;
+        }
         let gcf_id = extract_gcf_id(parts[0].trim());
 
         // Taxonomy is either a single semicolon-delimited GTDB column
@@ -178,7 +254,9 @@ fn read_genome_list(list_path: &Path, levels: &[TaxonomyLevel]) -> Result<(Vec<G
             }
             cols
         };
-        if raw_levels.is_empty() { continue; }
+        if raw_levels.is_empty() {
+            continue;
+        }
         let taxonomy = io_utils::normalize_taxonomy(&raw_levels, &gcf_id);
         genomes.push(GenomeRecord { gcf_id, taxonomy });
     }
@@ -187,22 +265,37 @@ fn read_genome_list(list_path: &Path, levels: &[TaxonomyLevel]) -> Result<(Vec<G
 
 fn extract_gcf_id(filename: &str) -> String {
     let name = filename.split('/').last().unwrap_or(filename);
-    let name_clean = if let Some(pos) = name.find("_genomic") { &name[..pos] } else { name };
+    let name_clean = if let Some(pos) = name.find("_genomic") {
+        &name[..pos]
+    } else {
+        name
+    };
     if name_clean.starts_with("GCF_") || name_clean.starts_with("GCA_") {
         let parts: Vec<&str> = name_clean.split('_').collect();
-        if parts.len() >= 2 { return format!("{}_{}", parts[0], parts[1]); }
+        if parts.len() >= 2 {
+            return format!("{}_{}", parts[0], parts[1]);
+        }
     }
     name_clean.to_string()
 }
 
 /// Returns (path, was_generated). `was_generated` is false when using an existing file via `-e`.
-fn digest_genomes_to_intermediate_file(genomes: &[GenomeRecord], enzyme: &'static Enzyme, output_dir: &Path, enzyme_file: Option<&PathBuf>, pre_digested_dir: Option<&PathBuf>) -> Result<PathBuf> {
+fn digest_genomes_to_intermediate_file(
+    genomes: &[GenomeRecord],
+    enzyme: &'static Enzyme,
+    output_dir: &Path,
+    enzyme_file: Option<&PathBuf>,
+    pre_digested_dir: Option<&PathBuf>,
+) -> Result<PathBuf> {
     if let Some(existing_file) = enzyme_file {
         tracing::info!("Using pre-digested file: {}", existing_file.display());
         return Ok(existing_file.clone());
     }
     if let Some(dir) = pre_digested_dir {
-        tracing::info!("Merging pre-digested files from directory in parallel: {}", dir.display());
+        tracing::info!(
+            "Merging pre-digested files from directory in parallel: {}",
+            dir.display()
+        );
         let output_file = output_dir.join(format!("{}.enzyme.iibdb", enzyme.name));
         merge_pre_digested_files(genomes, enzyme, dir, &output_file)?;
         return Ok(output_file);
@@ -210,7 +303,12 @@ fn digest_genomes_to_intermediate_file(genomes: &[GenomeRecord], enzyme: &'stati
     bail!("Please provide -e or --pre-digested-dir");
 }
 
-fn merge_pre_digested_files(genomes: &[GenomeRecord], enzyme: &'static Enzyme, pre_digested_dir: &Path, output_file: &Path) -> Result<()> {
+fn merge_pre_digested_files(
+    genomes: &[GenomeRecord],
+    enzyme: &'static Enzyme,
+    pre_digested_dir: &Path,
+    output_file: &Path,
+) -> Result<()> {
     let (sender, receiver) = mpsc::channel::<Vec<WriteTask>>();
     let output_file_buf = output_file.to_path_buf();
 
@@ -235,8 +333,17 @@ fn merge_pre_digested_files(genomes: &[GenomeRecord], enzyme: &'static Enzyme, p
 
     let pb = ProgressBar::new(genomes.len() as u64);
     genomes.par_iter().for_each_with(sender, |s, genome| {
-        let genome_id = genome.gcf_id.split('.').take(2).collect::<Vec<_>>().join(".");
-        let patterns = [format!("{}.{}.iibdb", genome_id, enzyme.name), format!("{}.{}.iibsp", genome.gcf_id, enzyme.name), format!("{}.{}.iibdb", genome.gcf_id, enzyme.name)];
+        let genome_id = genome
+            .gcf_id
+            .split('.')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(".");
+        let patterns = [
+            format!("{}.{}.iibdb", genome_id, enzyme.name),
+            format!("{}.{}.iibsp", genome.gcf_id, enzyme.name),
+            format!("{}.{}.iibdb", genome.gcf_id, enzyme.name),
+        ];
         let mut found = false;
         for pattern in &patterns {
             let test_path = pre_digested_dir.join(pattern);
@@ -244,23 +351,31 @@ fn merge_pre_digested_files(genomes: &[GenomeRecord], enzyme: &'static Enzyme, p
                 found = true;
                 match process_file_content(&test_path, &genome.gcf_id) {
                     Ok(tasks) => s.send(tasks).expect("Failed"),
-                    Err(e) => failed
-                        .lock()
-                        .expect("failed-poisoned")
-                        .push(format!("{} ({}): {}", genome.gcf_id, test_path.display(), e)),
+                    Err(e) => failed.lock().expect("failed-poisoned").push(format!(
+                        "{} ({}): {}",
+                        genome.gcf_id,
+                        test_path.display(),
+                        e
+                    )),
                 }
                 break;
             }
         }
         if !found {
-            missing.lock().expect("missing-poisoned").push(genome.gcf_id.clone());
+            missing
+                .lock()
+                .expect("missing-poisoned")
+                .push(genome.gcf_id.clone());
         }
         pb.inc(1);
     });
     pb.finish();
     writer_thread.join().unwrap()?;
 
-    report_missing_genomes(&missing.into_inner().expect("missing-poisoned"), output_file)?;
+    report_missing_genomes(
+        &missing.into_inner().expect("missing-poisoned"),
+        output_file,
+    )?;
     let failed = failed.into_inner().expect("failed-poisoned");
     if !failed.is_empty() {
         bail!(
@@ -299,31 +414,48 @@ fn process_file_content(path: &Path, gcf_id: &str) -> Result<Vec<WriteTask>> {
     let mut tasks = Vec::new();
     let path_str = path.to_string_lossy();
     if path_str.ends_with(".fa.gz") || path_str.ends_with(".fq.gz") {
-         let mut reader = parse_fastx_file(path)?;
-         while let Some(record) = reader.next() {
+        let mut reader = parse_fastx_file(path)?;
+        while let Some(record) = reader.next() {
             let record = record.context("Parse fail")?;
             let header_str = std::str::from_utf8(record.id()).unwrap_or("");
-            let (scaffold, pos) = if let Some(idx) = header_str.rfind(':') { (&header_str[..idx], &header_str[idx+1..]) } else { (header_str, "0") };
+            let (scaffold, pos) = if let Some(idx) = header_str.rfind(':') {
+                (&header_str[..idx], &header_str[idx + 1..])
+            } else {
+                (header_str, "0")
+            };
             let seq_bytes = record.seq();
-            let hash_val = if let Ok(val) = std::str::from_utf8(&seq_bytes).unwrap_or("").trim().parse::<u64>() { val } else {
+            let hash_val = if let Ok(val) = std::str::from_utf8(&seq_bytes)
+                .unwrap_or("")
+                .trim()
+                .parse::<u64>()
+            {
+                val
+            } else {
                 let mut seq_vec = seq_bytes.to_vec();
                 seq_vec.make_ascii_uppercase();
                 canonical_hash(&seq_vec)
             };
             let new_id = format!("{}|0|{}|{}|0|0", gcf_id, scaffold, pos);
-            tasks.push(WriteTask { hash: hash_val, id: new_id });
-         }
+            tasks.push(WriteTask {
+                hash: hash_val,
+                id: new_id,
+            });
+        }
     } else {
         let mut reader = io_utils::open_binary_reader(path)?;
         let mut id_buffer = String::with_capacity(128); // Optimization: reuse buffer
         while let Some(hash) = reader.next_record_reuse(&mut id_buffer)? {
-             let new_id = if id_buffer.starts_with("GCF_") || id_buffer.starts_with("GCA_") {
-                 id_buffer.clone()
-             } else {
-                 let (scaffold, pos) = if let Some((s, p)) = id_buffer.rsplit_once(':') { (s, p) } else { (id_buffer.as_str(), "0") };
-                 format!("{}|0|{}|{}|0|0", gcf_id, scaffold, pos)
-             };
-             tasks.push(WriteTask { hash, id: new_id });
+            let new_id = if id_buffer.starts_with("GCF_") || id_buffer.starts_with("GCA_") {
+                id_buffer.clone()
+            } else {
+                let (scaffold, pos) = if let Some((s, p)) = id_buffer.rsplit_once(':') {
+                    (s, p)
+                } else {
+                    (id_buffer.as_str(), "0")
+                };
+                format!("{}|0|{}|{}|0|0", gcf_id, scaffold, pos)
+            };
+            tasks.push(WriteTask { hash, id: new_id });
         }
     }
     Ok(tasks)
@@ -347,8 +479,11 @@ fn build_database_for_level(
     remove_redundant: bool,
 ) -> Result<()> {
     // Build lookup tables: GCF ID → genome index, genome index → taxonomy index
-    let gcf_to_idx: FxHashMap<&str, u32> = genomes.iter().enumerate()
-        .map(|(i, g)| (g.gcf_id.as_str(), i as u32)).collect();
+    let gcf_to_idx: FxHashMap<&str, u32> = genomes
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.gcf_id.as_str(), i as u32))
+        .collect();
 
     let mut taxonomy_to_idx: FxHashMap<String, u32> = FxHashMap::default();
     let mut gcf_tax: Vec<u32> = Vec::with_capacity(genomes.len());
@@ -374,15 +509,25 @@ fn build_database_for_level(
             if let Some(&gi) = gcf_to_idx.get(gcf_id) {
                 processed_gcfs.insert(gi);
                 let tax = gcf_tax[gi as usize];
-                tag_status.entry(hash)
-                    .and_modify(|v| { if *v != tax && *v != u32::MAX { *v = u32::MAX; } })
+                tag_status
+                    .entry(hash)
+                    .and_modify(|v| {
+                        if *v != tax && *v != u32::MAX {
+                            *v = u32::MAX;
+                        }
+                    })
                     .or_insert(tax);
             }
         }
     }
     if !genomes.is_empty() {
         let percent = (processed_gcfs.len() * 100) / genomes.len();
-        tracing::info!("  Genomes covered: {}/{} ({}%)", processed_gcfs.len(), genomes.len(), percent);
+        tracing::info!(
+            "  Genomes covered: {}/{} ({}%)",
+            processed_gcfs.len(),
+            genomes.len(),
+            percent
+        );
     }
     drop(processed_gcfs);
 
@@ -397,7 +542,9 @@ fn build_database_for_level(
             let mut buf = String::with_capacity(256);
             while let Some(hash) = reader.next_record_reuse(&mut buf)? {
                 // Skip tags already known to be shared across taxa
-                if tag_status.get(&hash).map_or(true, |&v| v == u32::MAX) { continue; }
+                if tag_status.get(&hash).map_or(true, |&v| v == u32::MAX) {
+                    continue;
+                }
                 let gcf_id = buf.split('|').next().unwrap_or("");
                 if let Some(&gi) = gcf_to_idx.get(gcf_id) {
                     let key = (gi, hash);
@@ -430,7 +577,9 @@ fn build_database_for_level(
         let mut buf = String::with_capacity(256);
         while let Some(hash) = reader.next_record_reuse(&mut buf)? {
             // Skip tags shared across taxa
-            if tag_status.get(&hash).map_or(true, |&v| v == u32::MAX) { continue; }
+            if tag_status.get(&hash).map_or(true, |&v| v == u32::MAX) {
+                continue;
+            }
             let gcf_id = buf.split('|').next().unwrap_or("");
             if let Some(&gi) = gcf_to_idx.get(gcf_id) {
                 let dominated = remove_redundant && dup_set.contains(&(gi, hash));
@@ -444,7 +593,10 @@ fn build_database_for_level(
     compact_writer.finish()?;
 
     tracing::info!("  Output database: {}", output_path.display());
-    tracing::info!("  Contains unique tags for {} genomes", unique_genome_count.len());
+    tracing::info!(
+        "  Contains unique tags for {} genomes",
+        unique_genome_count.len()
+    );
     Ok(())
 }
 
@@ -471,8 +623,14 @@ mod tests {
         write_predigested(&pre_dir.join("GCF_000001.1.BcgI.iibdb"));
 
         let genomes = vec![
-            GenomeRecord { gcf_id: "GCF_000001.1".into(), taxonomy: vec![] },
-            GenomeRecord { gcf_id: "GCF_000002.1".into(), taxonomy: vec![] },
+            GenomeRecord {
+                gcf_id: "GCF_000001.1".into(),
+                taxonomy: vec![],
+            },
+            GenomeRecord {
+                gcf_id: "GCF_000002.1".into(),
+                taxonomy: vec![],
+            },
         ];
         let enzyme = enzyme_by_name("BcgI").unwrap();
         let out = tmp.join("BcgI.enzyme.iibdb");
@@ -482,8 +640,14 @@ mod tests {
         let missing = tmp.join("missing_genomes.txt");
         assert!(missing.exists(), "missing_genomes.txt was not written");
         let content = std::fs::read_to_string(&missing).unwrap();
-        assert!(content.contains("GCF_000002.1"), "missing list lacks GCF_000002.1");
-        assert!(!content.contains("GCF_000001.1"), "present genome wrongly listed as missing");
+        assert!(
+            content.contains("GCF_000002.1"),
+            "missing list lacks GCF_000002.1"
+        );
+        assert!(
+            !content.contains("GCF_000001.1"),
+            "present genome wrongly listed as missing"
+        );
 
         // The merged output must still contain the present genome's tag.
         let mut reader = io_utils::open_binary_reader(&out).unwrap();
@@ -510,12 +674,18 @@ mod tests {
         f.write_all(b"\x00\x01\x02 not a real stream").unwrap();
         drop(f);
 
-        let genomes = vec![GenomeRecord { gcf_id: "GCF_000009.1".into(), taxonomy: vec![] }];
+        let genomes = vec![GenomeRecord {
+            gcf_id: "GCF_000009.1".into(),
+            taxonomy: vec![],
+        }];
         let enzyme = enzyme_by_name("BcgI").unwrap();
         let out = tmp.join("BcgI.enzyme.iibdb");
         let result = merge_pre_digested_files(&genomes, enzyme, &pre_dir, &out);
         let err = result.expect_err("corrupt pre-digested file must not be silently swallowed");
-        assert!(format!("{err}").contains("GCF_000009.1"), "error should name the genome: {err}");
+        assert!(
+            format!("{err}").contains("GCF_000009.1"),
+            "error should name the genome: {err}"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

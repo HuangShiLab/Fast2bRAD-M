@@ -7,13 +7,13 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
-
 // [Optimization] Increase I/O buffer size (default 8 KB -> 128 KB)
 // Reduces the number of system calls and significantly improves throughput for large file I/O
 pub const IO_BUFFER_SIZE: usize = 128 * 1024;
 
 pub fn ensure_directory(path: &Path) -> Result<()> {
-    fs::create_dir_all(path).with_context(|| format!("Failed to create output directory: {}", path.display()))
+    fs::create_dir_all(path)
+        .with_context(|| format!("Failed to create output directory: {}", path.display()))
 }
 
 /// Write the `abfh_classify_with_speciename.txt.gz` taxonomy mapping that
@@ -129,9 +129,12 @@ pub fn write_genome_stats(
     total_bases: usize,
     tag_count: usize,
 ) -> Result<()> {
-    let mut file =
-        File::create(path).with_context(|| format!("Failed to write sample statistics: {}", path.display()))?;
-    writeln!(file, "sample\tenzyme\tcontigs\ttotal_bases\ttag_count\ttags_per_mb")?;
+    let mut file = File::create(path)
+        .with_context(|| format!("Failed to write sample statistics: {}", path.display()))?;
+    writeln!(
+        file,
+        "sample\tenzyme\tcontigs\ttotal_bases\ttag_count\ttags_per_mb"
+    )?;
     let tags_per_mb = if total_bases == 0 {
         0.0
     } else {
@@ -153,8 +156,8 @@ pub fn write_read_stats(
     input_reads: usize,
     tag_count: usize,
 ) -> Result<()> {
-    let mut file =
-        File::create(path).with_context(|| format!("Failed to write sample statistics: {}", path.display()))?;
+    let mut file = File::create(path)
+        .with_context(|| format!("Failed to write sample statistics: {}", path.display()))?;
     writeln!(file, "sample\tenzyme\tinput_reads_num\ttag_count\tpercent")?;
     let percent = if input_reads == 0 {
         0.0
@@ -277,7 +280,10 @@ impl<R: Read> BinaryRecordReader<R> {
                 at_eof: false,
                 id_bytes: Vec::with_capacity(128),
             }),
-            n => anyhow::bail!("Truncated record stream: only {} of 8 header bytes present", n),
+            n => anyhow::bail!(
+                "Truncated record stream: only {} of 8 header bytes present",
+                n
+            ),
         }
     }
 
@@ -299,13 +305,18 @@ impl<R: Read> BinaryRecordReader<R> {
                     return Ok(None);
                 }
                 let mut hash_buf = [0u8; 8];
-                match read_full(&mut self.reader, &mut hash_buf).context("Failed to read tag hash")? {
+                match read_full(&mut self.reader, &mut hash_buf)
+                    .context("Failed to read tag hash")?
+                {
                     0 => {
                         self.at_eof = true;
                         return Ok(None);
                     }
                     8 => u64::from_le_bytes(hash_buf),
-                    n => anyhow::bail!("Truncated record: {} trailing byte(s) after the last complete record", n),
+                    n => anyhow::bail!(
+                        "Truncated record: {} trailing byte(s) after the last complete record",
+                        n
+                    ),
                 }
             }
         };
@@ -322,8 +333,13 @@ impl<R: Read> BinaryRecordReader<R> {
 
         self.id_bytes.clear();
         self.id_bytes.resize(len, 0);
-        if read_full(&mut self.reader, &mut self.id_bytes).context("Failed to read ID content")? != len {
-            anyhow::bail!("Truncated record: ID is shorter than its declared length ({} bytes)", len);
+        if read_full(&mut self.reader, &mut self.id_bytes).context("Failed to read ID content")?
+            != len
+        {
+            anyhow::bail!(
+                "Truncated record: ID is shorter than its declared length ({} bytes)",
+                len
+            );
         }
         // Borrowed (no allocation) for the ASCII ids these files actually
         // contain; only malformed input pays for the lossy conversion.
@@ -344,14 +360,19 @@ pub fn open_binary_reader<P: AsRef<Path>>(
 
     // Gzip: detect by extension
     if path.extension().map_or(false, |ext| ext == "gz") {
-        let reader: Box<dyn Read + Send> = Box::new(BufReader::with_capacity(IO_BUFFER_SIZE, GzDecoder::new(file)));
+        let reader: Box<dyn Read + Send> = Box::new(BufReader::with_capacity(
+            IO_BUFFER_SIZE,
+            GzDecoder::new(file),
+        ));
         return BinaryRecordReader::new(reader);
     }
 
     // Peek first 4 bytes to auto-detect zstd format
     let mut buf_reader = BufReader::with_capacity(IO_BUFFER_SIZE, file);
     let is_zstd = {
-        let buf = buf_reader.fill_buf().context("Failed to peek file header")?;
+        let buf = buf_reader
+            .fill_buf()
+            .context("Failed to peek file header")?;
         buf.len() >= 4 && buf[..4] == ZSTD_MAGIC
     };
 
@@ -419,9 +440,11 @@ impl<W: Write + Seek> CompactDatabaseWriter<W> {
             writer.write_all(&bytes[..len as usize])?;
         }
         // Records section: zstd-compressed stream (level 3 = good speed/ratio balance)
-        let encoder = zstd::Encoder::new(writer, 3)
-            .context("Failed to create zstd encoder")?;
-        Ok(Self { encoder, record_count: 0 })
+        let encoder = zstd::Encoder::new(writer, 3).context("Failed to create zstd encoder")?;
+        Ok(Self {
+            encoder,
+            record_count: 0,
+        })
     }
 
     /// Write a single (hash, gcf_index) record into the compressed stream.
@@ -437,7 +460,10 @@ impl<W: Write + Seek> CompactDatabaseWriter<W> {
     /// flush. Must be called before dropping.
     pub fn finish(self) -> Result<W> {
         let count = self.record_count;
-        let mut writer = self.encoder.finish().context("Failed to finalize zstd stream")?;
+        let mut writer = self
+            .encoder
+            .finish()
+            .context("Failed to finalize zstd stream")?;
         // Patch the record_count placeholder now that the total is known.
         writer
             .seek(SeekFrom::Start(RECORD_COUNT_OFFSET))
@@ -483,7 +509,9 @@ impl CompactDatabaseReader {
         let hash = u64::from_le_bytes(hash_buf);
 
         let mut idx_buf = [0u8; 4];
-        self.reader.read_exact(&mut idx_buf).context("Failed to read GCF index")?;
+        self.reader
+            .read_exact(&mut idx_buf)
+            .context("Failed to read GCF index")?;
         let index = u32::from_le_bytes(idx_buf);
 
         Ok(Some((hash, index)))
@@ -497,7 +525,9 @@ pub fn open_compact_reader<P: AsRef<Path>>(path: P) -> Result<CompactDatabaseRea
 
     // Read header (always uncompressed)
     let mut magic = [0u8; 4];
-    reader.read_exact(&mut magic).context("Failed to read compact DB magic")?;
+    reader
+        .read_exact(&mut magic)
+        .context("Failed to read compact DB magic")?;
     if &magic != COMPACT_MAGIC {
         anyhow::bail!("Not a compact database file (invalid magic)");
     }
@@ -539,5 +569,9 @@ pub fn open_compact_reader<P: AsRef<Path>>(path: P) -> Result<CompactDatabaseRea
         Box::new(reader)
     };
 
-    Ok(CompactDatabaseReader { reader: records_reader, gcf_table, record_count })
+    Ok(CompactDatabaseReader {
+        reader: records_reader,
+        gcf_table,
+        record_count,
+    })
 }

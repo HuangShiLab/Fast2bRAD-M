@@ -161,7 +161,10 @@ pub fn run(args: PipelineArgs) -> Result<()> {
 
     // Validate: modes other than db-only require a sample list
     if args.mode != "db-only" && args.samples.is_none() {
-        bail!("Error: run mode '{}' requires a sample list file via --samples or -l.", args.mode);
+        bail!(
+            "Error: run mode '{}' requires a sample list file via --samples or -l.",
+            args.mode
+        );
     }
 
     // Create directory structure
@@ -218,13 +221,14 @@ pub fn run(args: PipelineArgs) -> Result<()> {
                     min_quality: args.min_quality,
                     min_quality_percent: args.min_quality_percent,
                     quality_base: args.quality_base,
-                    pear_bin:"pear".to_string(),
+                    pear_bin: "pear".to_string(),
                     pear_threads: args.pear_threads,
                     use_pear: "no".to_string(),
                     record_pos: false,
                 };
 
-                extract::run(ext_args).context("db-only batch reference genome extraction failed")?;
+                extract::run(ext_args)
+                    .context("db-only batch reference genome extraction failed")?;
                 std::fs::write(&extract_done_marker, b"ok")?;
             } else {
                 tracing::info!("resume=on: skipping reference genome extraction (already done)");
@@ -239,9 +243,14 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     // Step 1: Extract sample tags (Extract Samples) - (non db-only)
     // ======================================================
     if args.mode != "db-only" {
-        let step_num = if args.mode == "sample-only" { "1/5" } else { "1/5" };
+        let step_num = if args.mode == "sample-only" {
+            "1/5"
+        } else {
+            "1/5"
+        };
         tracing::info!("\n===== [{}] Extract sample tags (extract) =====", step_num);
-        tracing::info!("Concurrency: {} samples in parallel, {} PEAR threads each",
+        tracing::info!(
+            "Concurrency: {} samples in parallel, {} PEAR threads each",
             args.threads.unwrap_or(rayon::current_num_threads()),
             args.pear_threads
         );
@@ -321,7 +330,10 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     };
 
     if args.mode == "db-only" {
-        tracing::info!("\n===== Mode db-only complete (qualitative database built: {}) =====", qual_db_dir.display());
+        tracing::info!(
+            "\n===== Mode db-only complete (qualitative database built: {}) =====",
+            qual_db_dir.display()
+        );
         return Ok(());
     }
 
@@ -338,7 +350,10 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     };
 
     // Step 2a/2: Qualitative analysis
-    tracing::info!("\n===== [{}] Qualitative analysis (qualitative) =====", step2_prefix);
+    tracing::info!(
+        "\n===== [{}] Qualitative analysis (qualitative) =====",
+        step2_prefix
+    );
     let qual_done_marker = d_qual.join(".done");
     if !resume || !qual_done_marker.exists() {
         let sample_list_for_qual = d_qual.join(format!("{}.samples.tsv", args.prefix));
@@ -362,7 +377,10 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     }
 
     // Step 2b/3: find-genome
-    tracing::info!("\n===== [{}] Genome selection (find-genome) =====", step3_prefix);
+    tracing::info!(
+        "\n===== [{}] Genome selection (find-genome) =====",
+        step3_prefix
+    );
     let find_genome_done_marker = d_sdb.join(".done");
     if !resume || !find_genome_done_marker.exists() {
         let fg_args = find_genome::FindGenomeArgs {
@@ -381,7 +399,10 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     }
 
     // Step 2c/4: Build per-sample quantitative database + quantification
-    tracing::info!("\n===== [{}] Build per-sample quantitative database (parallelized across samples) =====", step4_prefix);
+    tracing::info!(
+        "\n===== [{}] Build per-sample quantitative database (parallelized across samples) =====",
+        step4_prefix
+    );
 
     let samples_vec = read_sample_names(samples_path_buf)?;
 
@@ -392,7 +413,10 @@ pub fn run(args: PipelineArgs) -> Result<()> {
         qual_db_dir.join(format!("{}.enzyme.iibdb", get_enzyme_name(&args.site)?))
     };
     if !enzyme_file.exists() {
-        bail!("Enzyme file not found: {}; provide --enzyme-file or verify database integrity", enzyme_file.display());
+        bail!(
+            "Enzyme file not found: {}; provide --enzyme-file or verify database integrity",
+            enzyme_file.display()
+        );
     }
 
     let all_quant_finished = AtomicBool::new(true);
@@ -481,7 +505,9 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     })?;
 
     if !all_quant_finished.load(Ordering::Relaxed) {
-         tracing::warn!("Some samples skipped quantification due to missing sdb.list or extraction output.");
+        tracing::warn!(
+            "Some samples skipped quantification due to missing sdb.list or extraction output."
+        );
     }
 
     // Step 5/5: merge
@@ -538,10 +564,14 @@ pub fn run(args: PipelineArgs) -> Result<()> {
         if args.mode == "db-only" {
             bail!("--confidence yes requires sample mode; db-only has no reads");
         }
-        let genome_list = args.genome_list.as_ref()
+        let genome_list = args
+            .genome_list
+            .as_ref()
             .or(args.taxonomy.as_ref())
             .context("--confidence yes requires --genome-list (or --taxonomy) with FASTA paths")?;
-        let samples = args.samples.as_ref()
+        let samples = args
+            .samples
+            .as_ref()
             .context("--confidence yes requires --samples")?;
         let confidence_dir = args.outdir.join("06_confidence");
         let done = confidence_dir.join(".done");
@@ -552,17 +582,28 @@ pub fn run(args: PipelineArgs) -> Result<()> {
             let exe = std::env::current_exe().context("Failed to locate fast2bRAD-M executable")?;
             let status = std::process::Command::new(exe)
                 .arg("confidence")
-                .arg("--genome-list").arg(genome_list)
-                .arg("--samples").arg(samples)
-                .arg("--outdir").arg(&confidence_dir)
-                .arg("--enzyme").arg(&args.site)
-                .arg("--threads").arg(args.threads.unwrap_or(1).to_string())
-                .arg("--minimum-ani").arg(args.confidence_minimum_ani.to_string())
-                .arg("--warning-ani").arg(args.confidence_warning_ani.to_string())
-                .arg("--mismatch").arg(args.confidence_mismatch.to_string())
-                .arg("--min-shared-tags").arg(args.confidence_min_shared_tags.to_string())
-                .arg("--min-tags-genome").arg(args.confidence_min_tags_genome.to_string())
-                .arg("--gscore").arg(args.confidence_gscore.to_string())
+                .arg("--genome-list")
+                .arg(genome_list)
+                .arg("--samples")
+                .arg(samples)
+                .arg("--outdir")
+                .arg(&confidence_dir)
+                .arg("--enzyme")
+                .arg(&args.site)
+                .arg("--threads")
+                .arg(args.threads.unwrap_or(1).to_string())
+                .arg("--minimum-ani")
+                .arg(args.confidence_minimum_ani.to_string())
+                .arg("--warning-ani")
+                .arg(args.confidence_warning_ani.to_string())
+                .arg("--mismatch")
+                .arg(args.confidence_mismatch.to_string())
+                .arg("--min-shared-tags")
+                .arg(args.confidence_min_shared_tags.to_string())
+                .arg("--min-tags-genome")
+                .arg(args.confidence_min_tags_genome.to_string())
+                .arg("--gscore")
+                .arg(args.confidence_gscore.to_string())
                 .arg("--overwrite")
                 .status()
                 .context("Failed to launch confidence layer")?;
@@ -578,9 +619,14 @@ pub fn run(args: PipelineArgs) -> Result<()> {
 
 fn ensure_classify_file(genome_list_path: &Path, output_dir: &Path) -> Result<()> {
     let classify_path = output_dir.join("abfh_classify_with_speciename.txt.gz");
-    if classify_path.exists() { return Ok(()); }
+    if classify_path.exists() {
+        return Ok(());
+    }
 
-    tracing::info!("Generating taxonomy mapping file: {}", classify_path.display());
+    tracing::info!(
+        "Generating taxonomy mapping file: {}",
+        classify_path.display()
+    );
 
     let file = File::open(genome_list_path)?;
     let reader = BufReader::new(file);
@@ -594,27 +640,35 @@ fn ensure_classify_file(genome_list_path: &Path, output_dir: &Path) -> Result<()
     for line in reader.lines() {
         let line = line?;
         let line = line.trim();
-        if line.is_empty() || line.starts_with('#') { continue; }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
 
         let parts: Vec<&str> = line.split('\t').collect();
         if first {
-             if parts.len() >= 2 && (parts[1].contains("d__") || parts[1] == "gtdb_taxonomy") {
-                 is_gtdb = true;
-                 if parts[0] == "accession" || parts[0] == "GCF_ID" { continue; }
-             }
-             first = false;
+            if parts.len() >= 2 && (parts[1].contains("d__") || parts[1] == "gtdb_taxonomy") {
+                is_gtdb = true;
+                if parts[0] == "accession" || parts[0] == "GCF_ID" {
+                    continue;
+                }
+            }
+            first = false;
         }
 
         if is_gtdb {
-             if parts.len() < 2 { continue; }
-             let gcf = extract_gcf_id(parts[0]);
-             let tax = parts[1].replace(';', "\t");
-             writeln!(writer, "{}\t{}", gcf, tax)?;
+            if parts.len() < 2 {
+                continue;
+            }
+            let gcf = extract_gcf_id(parts[0]);
+            let tax = parts[1].replace(';', "\t");
+            writeln!(writer, "{}\t{}", gcf, tax)?;
         } else {
-             if parts.len() < 9 { continue; }
-             let gcf = parts[0];
-             let tax = parts[1..9].join("\t");
-             writeln!(writer, "{}\t{}", gcf, tax)?;
+            if parts.len() < 9 {
+                continue;
+            }
+            let gcf = parts[0];
+            let tax = parts[1..9].join("\t");
+            writeln!(writer, "{}\t{}", gcf, tax)?;
         }
     }
     Ok(())
@@ -622,18 +676,30 @@ fn ensure_classify_file(genome_list_path: &Path, output_dir: &Path) -> Result<()
 
 fn extract_gcf_id(filename: &str) -> String {
     let name = filename.split('/').last().unwrap_or(filename);
-    let name_clean = if let Some(pos) = name.find("_genomic") { &name[..pos] } else { name };
+    let name_clean = if let Some(pos) = name.find("_genomic") {
+        &name[..pos]
+    } else {
+        name
+    };
     if name_clean.starts_with("GCF_") || name_clean.starts_with("GCA_") {
         let parts: Vec<&str> = name_clean.split('_').collect();
-        if parts.len() >= 2 { return format!("{}_{}", parts[0], parts[1]); }
+        if parts.len() >= 2 {
+            return format!("{}_{}", parts[0], parts[1]);
+        }
     }
     name_clean.to_string()
 }
 
 fn get_enzyme_name(site: &str) -> Result<String> {
-     if let Some(enzyme) = enzyme_by_name(site) { return Ok(enzyme.name.to_string()); }
-     if let Ok(id) = site.parse::<u8>() { if let Some(enzyme) = enzyme_by_id(id) { return Ok(enzyme.name.to_string()); } }
-     bail!("Unknown enzyme: {}", site)
+    if let Some(enzyme) = enzyme_by_name(site) {
+        return Ok(enzyme.name.to_string());
+    }
+    if let Ok(id) = site.parse::<u8>() {
+        if let Some(enzyme) = enzyme_by_id(id) {
+            return Ok(enzyme.name.to_string());
+        }
+    }
+    bail!("Unknown enzyme: {}", site)
 }
 
 fn read_sample_names(list_path: &Path) -> Result<Vec<String>> {
@@ -642,7 +708,9 @@ fn read_sample_names(list_path: &Path) -> Result<Vec<String>> {
     let mut samples = Vec::new();
     for line in reader.lines() {
         let line = line?;
-        if line.trim().is_empty() || line.starts_with('#') { continue; }
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
         let parts: Vec<&str> = line.split('\t').collect();
         if !parts.is_empty() {
             samples.push(parts[0].to_string());
@@ -651,7 +719,12 @@ fn read_sample_names(list_path: &Path) -> Result<Vec<String>> {
     Ok(samples)
 }
 
-fn build_sample_list_for_quantify(original_list: &Path, extract_dir: &Path, site: &str, output_list: &Path) -> Result<()> {
+fn build_sample_list_for_quantify(
+    original_list: &Path,
+    extract_dir: &Path,
+    site: &str,
+    output_list: &Path,
+) -> Result<()> {
     let file = File::open(original_list)?;
     let reader = BufReader::new(file);
     let mut writer = File::create(output_list)?;
@@ -660,7 +733,9 @@ fn build_sample_list_for_quantify(original_list: &Path, extract_dir: &Path, site
 
     for line in reader.lines() {
         let line = line?;
-        if line.trim().is_empty() || line.starts_with('#') { continue; }
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
         let parts: Vec<&str> = line.split('\t').collect();
         let sample = parts[0];
 
@@ -668,7 +743,10 @@ fn build_sample_list_for_quantify(original_list: &Path, extract_dir: &Path, site
         if iibsp_path.exists() {
             writeln!(writer, "{}\t{}", sample, iibsp_path.display())?;
         } else {
-            tracing::warn!("Warning: extraction result not found for sample {}; skipping in list", sample);
+            tracing::warn!(
+                "Warning: extraction result not found for sample {}; skipping in list",
+                sample
+            );
         }
     }
     Ok(())
@@ -678,7 +756,7 @@ fn build_merge_list_from_sample_quantify(
     original_list: &Path,
     quant_dir: &Path,
     site: &str,
-    output_list: &Path
+    output_list: &Path,
 ) -> Result<()> {
     let file = File::open(original_list)?;
     let reader = BufReader::new(file);
@@ -691,12 +769,17 @@ fn build_merge_list_from_sample_quantify(
 
     for line in reader.lines() {
         let line = line?;
-        if line.trim().is_empty() || line.starts_with('#') { continue; }
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
         let parts: Vec<&str> = line.split('\t').collect();
         let sample = parts[0];
         total_count += 1;
 
-        let xls_path = quant_dir.join(sample).join(sample).join(format!("{}.{}.xls", sample, enzyme_name));
+        let xls_path = quant_dir
+            .join(sample)
+            .join(sample)
+            .join(format!("{}.{}.xls", sample, enzyme_name));
 
         if xls_path.exists() {
             writeln!(writer, "{}\t{}", sample, xls_path.display())?;
@@ -707,9 +790,16 @@ fn build_merge_list_from_sample_quantify(
     }
 
     if found_count == 0 {
-        tracing::warn!("Error: no valid quantification results found among {} samples", total_count);
+        tracing::warn!(
+            "Error: no valid quantification results found among {} samples",
+            total_count
+        );
     } else {
-        tracing::info!("Merge list generated: found quantification results for {}/{} samples", found_count, total_count);
+        tracing::info!(
+            "Merge list generated: found quantification results for {}/{} samples",
+            found_count,
+            total_count
+        );
     }
 
     Ok(())

@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
 use flate2::read::GzDecoder;
 use needletail::parse_fastx_file;
@@ -143,7 +143,9 @@ impl HostTagIndex {
 }
 
 pub fn run(args: GenotypeArgs) -> Result<()> {
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(args.threads).build_global();
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(args.threads)
+        .build_global();
 
     let enzyme = if let Ok(site_num) = args.enzyme_site.parse::<u8>() {
         enzyme_by_id(site_num).ok_or_else(|| anyhow!("Invalid enzyme ID"))?
@@ -151,8 +153,12 @@ pub fn run(args: GenotypeArgs) -> Result<()> {
         enzyme_by_name(&args.enzyme_site).ok_or_else(|| anyhow!("Invalid enzyme name"))?
     };
 
-    std::fs::create_dir_all(&args.output_dir)
-        .with_context(|| format!("Failed to create output directory: {}", args.output_dir.display()))?;
+    std::fs::create_dir_all(&args.output_dir).with_context(|| {
+        format!(
+            "Failed to create output directory: {}",
+            args.output_dir.display()
+        )
+    })?;
 
     let max_mismatch = args.max_mismatch.max(1).min(3);
 
@@ -160,7 +166,10 @@ pub fn run(args: GenotypeArgs) -> Result<()> {
     let db = load_host_db(&args.db, max_mismatch)?;
     tracing::info!("Loaded {} host tags", db.loci.len());
 
-    tracing::info!("Building host tag index for Hamming distance <= {}", max_mismatch);
+    tracing::info!(
+        "Building host tag index for Hamming distance <= {}",
+        max_mismatch
+    );
     let db = HostDb {
         index: HostTagIndex::new(&db.loci, max_mismatch),
         loci: db.loci,
@@ -176,14 +185,33 @@ pub fn run(args: GenotypeArgs) -> Result<()> {
     // Process reads. For paired-end input, process mates in lockstep so a tag
     // observed on both R1 and R2 is counted once per fragment, not twice.
     if let Some(r2) = &args.r2 {
-        process_paired(&args.r1, r2, enzyme, &db, max_mismatch, args.min_qual, &mut pileup)?;
+        process_paired(
+            &args.r1,
+            r2,
+            enzyme,
+            &db,
+            max_mismatch,
+            args.min_qual,
+            &mut pileup,
+        )?;
     } else {
-        process_file(&args.r1, enzyme, &db, max_mismatch, args.min_qual, &mut pileup)?;
+        process_file(
+            &args.r1,
+            enzyme,
+            &db,
+            max_mismatch,
+            args.min_qual,
+            &mut pileup,
+        )?;
     }
 
     tracing::info!(
         "Pileup complete: {} loci covered",
-        pileup.depth.iter().filter(|d| d.iter().any(|&x| x > 0)).count()
+        pileup
+            .depth
+            .iter()
+            .filter(|d| d.iter().any(|&x| x > 0))
+            .count()
     );
 
     // Call genotypes and write VCF.
@@ -200,8 +228,8 @@ pub fn run(args: GenotypeArgs) -> Result<()> {
 }
 
 pub fn load_host_db(path: &PathBuf, max_mismatch: usize) -> Result<HostDb> {
-    let file = File::open(path)
-        .with_context(|| format!("Failed to open host DB: {}", path.display()))?;
+    let file =
+        File::open(path).with_context(|| format!("Failed to open host DB: {}", path.display()))?;
     let reader: Box<dyn BufRead> = if path.extension().map(|e| e == "gz").unwrap_or(false) {
         Box::new(BufReader::new(GzDecoder::new(file)))
     } else {
@@ -220,7 +248,9 @@ pub fn load_host_db(path: &PathBuf, max_mismatch: usize) -> Result<HostDb> {
             continue;
         }
         let contig = parts[0].to_string();
-        let pos: usize = parts[1].parse().with_context(|| format!("Invalid pos on line {}: {}", i + 1, parts[1]))?;
+        let pos: usize = parts[1]
+            .parse()
+            .with_context(|| format!("Invalid pos on line {}: {}", i + 1, parts[1]))?;
         let strand = parts[2].chars().next().unwrap_or('+');
         // Uppercase tag sequences so that lowercase overhang markers from the
         // digest step do not break base indexing or reference matching.
@@ -231,14 +261,23 @@ pub fn load_host_db(path: &PathBuf, max_mismatch: usize) -> Result<HostDb> {
         // than the lexicographic minimum.
         let canonical = canonicalize(&seq);
 
-        loci.push(Locus { contig, pos, strand, seq, canonical });
+        loci.push(Locus {
+            contig,
+            pos,
+            strand,
+            seq,
+            canonical,
+        });
     }
 
     if loci.is_empty() {
         bail!("Host DB contains no loci");
     }
 
-    Ok(HostDb { loci: loci.clone(), index: HostTagIndex::new(&loci, max_mismatch) })
+    Ok(HostDb {
+        loci: loci.clone(),
+        index: HostTagIndex::new(&loci, max_mismatch),
+    })
 }
 
 /// One tag-to-locus assignment from a single read.
@@ -274,8 +313,11 @@ pub fn extract_matches(
             let ref_tag = &locus.seq;
             let ref_rc = reverse_complement(ref_tag);
             // Determine orientation from the raw read tag, not the canonical form.
-            let same_strand = hamming_distance(tag_seq, ref_tag) <= hamming_distance(tag_seq, &ref_rc);
-            let qual_window = qual.map(|q| q[offset..offset + len].to_vec()).unwrap_or_default();
+            let same_strand =
+                hamming_distance(tag_seq, ref_tag) <= hamming_distance(tag_seq, &ref_rc);
+            let qual_window = qual
+                .map(|q| q[offset..offset + len].to_vec())
+                .unwrap_or_default();
             matches.push(ReadMatch {
                 locus_idx: idx,
                 dist,
@@ -290,7 +332,15 @@ pub fn extract_matches(
 
 pub fn add_match_to_pileup(m: &ReadMatch, min_qual: u8, db: &HostDb, pileup: &mut Pileup) {
     let locus = &db.loci[m.locus_idx];
-    pileup.add_read(&locus.seq, &m.tag_seq, &m.qual, m.same_strand, min_qual, m.locus_idx, m.dist);
+    pileup.add_read(
+        &locus.seq,
+        &m.tag_seq,
+        &m.qual,
+        m.same_strand,
+        min_qual,
+        m.locus_idx,
+        m.dist,
+    );
 }
 
 fn process_file(
@@ -305,7 +355,8 @@ fn process_file(
         .with_context(|| format!("Failed to open reads: {}", path.display()))?;
 
     while let Some(record) = reader.next() {
-        let record = record.with_context(|| format!("Failed to read record from {}", path.display()))?;
+        let record =
+            record.with_context(|| format!("Failed to read record from {}", path.display()))?;
         let seq = record.seq();
         // Uppercase once per read; extract_matches requires uppercase input.
         let seq_upper = seq.to_ascii_uppercase();
@@ -343,8 +394,10 @@ fn process_paired(
         match (rec1, rec2) {
             (None, None) => break,
             (Some(r1), Some(r2)) => {
-                let r1 = r1.with_context(|| format!("Failed to read record from {}", path1.display()))?;
-                let r2 = r2.with_context(|| format!("Failed to read record from {}", path2.display()))?;
+                let r1 =
+                    r1.with_context(|| format!("Failed to read record from {}", path1.display()))?;
+                let r2 =
+                    r2.with_context(|| format!("Failed to read record from {}", path2.display()))?;
                 let seq1 = r1.seq();
                 let qual1 = r1.qual();
                 let seq2 = r2.seq();
@@ -387,7 +440,11 @@ fn process_paired(
 pub fn canonicalize(seq: &[u8]) -> Vec<u8> {
     let fwd: Vec<u8> = seq.iter().map(|&b| b.to_ascii_uppercase()).collect();
     let rc = reverse_complement(&fwd);
-    if fwd <= rc { fwd } else { rc }
+    if fwd <= rc {
+        fwd
+    } else {
+        rc
+    }
 }
 
 pub fn reverse_complement(seq: &[u8]) -> Vec<u8> {
@@ -498,24 +555,37 @@ fn complement(base: u8) -> u8 {
     }
 }
 
-pub fn write_vcf(
-    path: &PathBuf,
-    loci: &[Locus],
-    pileup: &Pileup,
-    min_depth: usize,
-) -> Result<()> {
-    let file = File::create(path)
-        .with_context(|| format!("Failed to create VCF: {}", path.display()))?;
+pub fn write_vcf(path: &PathBuf, loci: &[Locus], pileup: &Pileup, min_depth: usize) -> Result<()> {
+    let file =
+        File::create(path).with_context(|| format!("Failed to create VCF: {}", path.display()))?;
     let mut writer = BufWriter::new(file);
 
     writeln!(writer, "##fileformat=VCFv4.2")?;
     writeln!(writer, "##source=f2brad-host genotype")?;
-    writeln!(writer, "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">")?;
-    writeln!(writer, "##FORMAT=<ID=GL,Number=G,Type=Float,Description=\"Genotype likelihoods (log10)\">")?;
-    writeln!(writer, "##FORMAT=<ID=PL,Number=G,Type=Integer,Description=\"Phred-scaled genotype likelihoods\">")?;
-    writeln!(writer, "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">")?;
-    writeln!(writer, "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allelic depths\">")?;
-    writeln!(writer, "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample")?;
+    writeln!(
+        writer,
+        "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">"
+    )?;
+    writeln!(
+        writer,
+        "##FORMAT=<ID=GL,Number=G,Type=Float,Description=\"Genotype likelihoods (log10)\">"
+    )?;
+    writeln!(
+        writer,
+        "##FORMAT=<ID=PL,Number=G,Type=Integer,Description=\"Phred-scaled genotype likelihoods\">"
+    )?;
+    writeln!(
+        writer,
+        "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">"
+    )?;
+    writeln!(
+        writer,
+        "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allelic depths\">"
+    )?;
+    writeln!(
+        writer,
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample"
+    )?;
 
     // Collect callable records and sort by forward-strand reference position.
     let mut records: Vec<(usize, usize)> = Vec::new(); // (locus_idx, tag_pos)
@@ -569,12 +639,20 @@ pub fn write_vcf(
         }
 
         let (alt_base, alt_str) = match alt_idx {
-            Some(idx) => (IDX_TO_BASE[idx], String::from_utf8_lossy(&[IDX_TO_BASE[idx]]).to_string()),
+            Some(idx) => (
+                IDX_TO_BASE[idx],
+                String::from_utf8_lossy(&[IDX_TO_BASE[idx]]).to_string(),
+            ),
             None => (0, ".".to_string()),
         };
 
         // Genotype likelihoods under diploid model.
-        let gl = genotype_likelihoods(ref_base, alt_base, &counts, &pileup.qual_sums[locus_idx][tag_pos]);
+        let gl = genotype_likelihoods(
+            ref_base,
+            alt_base,
+            &counts,
+            &pileup.qual_sums[locus_idx][tag_pos],
+        );
         let pl = phred_scale(&gl);
         let best_g = best_genotype(&gl);
 
@@ -588,8 +666,16 @@ pub fn write_vcf(
         let ad_ref = counts[ref_idx];
         let ad_alt = alt_idx.map(|i| counts[i]).unwrap_or(0);
 
-        let gl_str = gl.iter().map(|x| format!("{:.3}", x)).collect::<Vec<_>>().join(",");
-        let pl_str = pl.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+        let gl_str = gl
+            .iter()
+            .map(|x| format!("{:.3}", x))
+            .collect::<Vec<_>>()
+            .join(",");
+        let pl_str = pl
+            .iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
 
         writeln!(
             writer,
@@ -648,7 +734,12 @@ pub fn write_bimbam(
             }
             let alt_base = alt_idx.map(|i| IDX_TO_BASE[i]).unwrap_or(b'.');
 
-            let gl = genotype_likelihoods(ref_base, alt_base, &counts, &pileup.qual_sums[locus_idx][tag_pos]);
+            let gl = genotype_likelihoods(
+                ref_base,
+                alt_base,
+                &counts,
+                &pileup.qual_sums[locus_idx][tag_pos],
+            );
             let dosage = genotype_dosage(&gl);
 
             let genomic_pos = if locus.strand == '-' {
@@ -660,10 +751,7 @@ pub fn write_bimbam(
             writeln!(
                 writer,
                 "{}\t{}\t{}\t{:.4}",
-                snp_id,
-                ref_base as char,
-                alt_base as char,
-                dosage
+                snp_id, ref_base as char, alt_base as char, dosage
             )?;
         }
     }
@@ -689,9 +777,18 @@ fn genotype_dosage(gl: &[f64; 3]) -> f64 {
 /// Compute log10 genotype likelihoods for genotypes 0/0, 0/1, 1/1.
 /// If alt_base == 0 (no alt allele observed), likelihoods are still computed
 /// against an arbitrary alt but only 0/0 is emitted.
-fn genotype_likelihoods(ref_base: u8, alt_base: u8, counts: &[usize; 4], qual_sums: &[usize; 4]) -> [f64; 3] {
+fn genotype_likelihoods(
+    ref_base: u8,
+    alt_base: u8,
+    counts: &[usize; 4],
+    qual_sums: &[usize; 4],
+) -> [f64; 3] {
     let ref_idx = BASE_TO_IDX[ref_base as usize];
-    let alt_idx = if alt_base == 0 { 3 } else { BASE_TO_IDX[alt_base as usize] };
+    let alt_idx = if alt_base == 0 {
+        3
+    } else {
+        BASE_TO_IDX[alt_base as usize]
+    };
 
     let mut log_likes = [0.0f64; 3];
     for i in 0..4 {

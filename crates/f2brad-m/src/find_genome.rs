@@ -37,7 +37,12 @@ pub struct FindGenomeArgs {
 
     // ── Performance ──
     /// Number of parallel threads
-    #[arg(short = 'j', long = "threads", default_value = "4", help_heading = "Performance")]
+    #[arg(
+        short = 'j',
+        long = "threads",
+        default_value = "4",
+        help_heading = "Performance"
+    )]
     pub threads: usize,
 }
 
@@ -60,12 +65,11 @@ pub fn run(args: FindGenomeArgs) -> Result<()> {
     );
 
     // Check database file
-    let classify_file = args.database_dir.join("abfh_classify_with_speciename.txt.gz");
+    let classify_file = args
+        .database_dir
+        .join("abfh_classify_with_speciename.txt.gz");
     if !classify_file.exists() {
-        bail!(
-            "Database file not found: {}",
-            classify_file.display()
-        );
+        bail!("Database file not found: {}", classify_file.display());
     }
 
     // Load GCF-to-taxonomy mapping
@@ -73,8 +77,12 @@ pub fn run(args: FindGenomeArgs) -> Result<()> {
     tracing::info!("Loaded {} genome taxonomy records", gcf_to_classify.len());
 
     // Create output directory
-    std::fs::create_dir_all(&args.output_dir)
-        .with_context(|| format!("Cannot create output directory: {}", args.output_dir.display()))?;
+    std::fs::create_dir_all(&args.output_dir).with_context(|| {
+        format!(
+            "Cannot create output directory: {}",
+            args.output_dir.display()
+        )
+    })?;
 
     // Read sample list
     let samples = read_sample_list(&args.sample_list)?;
@@ -183,7 +191,9 @@ fn process_sample(
     gcf_threshold: i32,
 ) -> Result<()> {
     // Read combine.xls; if absent, fall back to individual enzyme result files
-    let combine_file = qual_dir.join(sample_name).join(format!("{}.combine.xls", sample_name));
+    let combine_file = qual_dir
+        .join(sample_name)
+        .join(format!("{}.combine.xls", sample_name));
 
     let (enzymes, pass_gscore_classes) = if combine_file.exists() {
         // Use combine.xls
@@ -203,7 +213,8 @@ fn process_sample(
                     // Match format: {sample}.{enzyme}.xls, excluding GCF_detected.xls
                     if file_name.ends_with(".xls")
                         && !file_name.contains("GCF_detected")
-                        && file_name.starts_with(&format!("{}.", sample_name)) {
+                        && file_name.starts_with(&format!("{}.", sample_name))
+                    {
                         // Extract enzyme name: {sample}.{enzyme}.xls -> {enzyme}
                         let enzyme_part = file_name
                             .strip_prefix(&format!("{}.", sample_name))
@@ -236,8 +247,12 @@ fn process_sample(
         return Ok(());
     }
 
-    tracing::info!("Sample {}: using {} enzymes, {} taxa pass G-score threshold",
-             sample_name, enzymes.len(), pass_gscore_classes.len());
+    tracing::info!(
+        "Sample {}: using {} enzymes, {} taxa pass G-score threshold",
+        sample_name,
+        enzymes.len(),
+        pass_gscore_classes.len()
+    );
 
     // Create sample output directory
     let sample_output_dir = output_dir.join(sample_name);
@@ -251,10 +266,7 @@ fn process_sample(
         // Check whether the database file exists
         let enzyme_db = database_dir.join(format!("{}.species.iibdb", enzyme));
         if !enzyme_db.exists() {
-            tracing::warn!(
-                "Warning: Database file not found: {}",
-                enzyme_db.display()
-            );
+            tracing::warn!("Warning: Database file not found: {}", enzyme_db.display());
             continue;
         }
 
@@ -274,11 +286,8 @@ fn process_sample(
         }
 
         // Parse GCF_detected.xls
-        let gcf_list = parse_gcf_detected_file(
-            &gcf_detected_file,
-            &pass_gscore_classes,
-            gcf_threshold,
-        )?;
+        let gcf_list =
+            parse_gcf_detected_file(&gcf_detected_file, &pass_gscore_classes, gcf_threshold)?;
 
         for gcf_id in gcf_list {
             selected_genomes.insert(gcf_id);
@@ -420,8 +429,12 @@ fn parse_gcf_detected_file(
     pass_gscore_classes: &FxHashSet<String>,
     gcf_threshold: i32,
 ) -> Result<Vec<String>> {
-    let file = File::open(gcf_detected_file)
-        .with_context(|| format!("Cannot open GCF_detected file: {}", gcf_detected_file.display()))?;
+    let file = File::open(gcf_detected_file).with_context(|| {
+        format!(
+            "Cannot open GCF_detected file: {}",
+            gcf_detected_file.display()
+        )
+    })?;
     let reader = BufReader::new(file);
 
     let mut gcf_list = Vec::new();

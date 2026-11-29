@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use fxhash::FxHashMap;
 use std::fs::File;
@@ -17,7 +17,12 @@ pub struct MergeArgs {
     #[arg(short = 'o', long = "output", help_heading = "Input / Output")]
     pub output_dir: PathBuf,
     /// Output file name prefix
-    #[arg(short = 'p', long = "prefix", default_value = "Abundance_Stat", help_heading = "Input / Output")]
+    #[arg(
+        short = 'p',
+        long = "prefix",
+        default_value = "Abundance_Stat",
+        help_heading = "Input / Output"
+    )]
     pub prefix: String,
 
     // ── Filtering (for generating filtered output) ──
@@ -45,18 +50,27 @@ pub fn run(args: MergeArgs) -> Result<()> {
     );
 
     // creating output directory
-    std::fs::create_dir_all(&args.output_dir)
-        .with_context(|| format!("Cannot create output directory: {}", args.output_dir.display()))?;
+    std::fs::create_dir_all(&args.output_dir).with_context(|| {
+        format!(
+            "Cannot create output directory: {}",
+            args.output_dir.display()
+        )
+    })?;
 
     // parsing mock and control sample lists
     let mock_set: FxHashMap<String, ()> = if let Some(ref mock) = args.mock_samples {
-        mock.split(',').map(|s| (s.trim().to_string(), ())).collect()
+        mock.split(',')
+            .map(|s| (s.trim().to_string(), ()))
+            .collect()
     } else {
         FxHashMap::default()
     };
 
     let control_set: FxHashMap<String, ()> = if let Some(ref control) = args.control_samples {
-        control.split(',').map(|s| (s.trim().to_string(), ())).collect()
+        control
+            .split(',')
+            .map(|s| (s.trim().to_string(), ()))
+            .collect()
     } else {
         FxHashMap::default()
     };
@@ -76,7 +90,9 @@ pub fn run(args: MergeArgs) -> Result<()> {
     tracing::info!("Merged table written: {}", all_output.display());
 
     // write filtered abundance table (filtered.xls)
-    let filtered_output = args.output_dir.join(format!("{}.filtered.xls", args.prefix));
+    let filtered_output = args
+        .output_dir
+        .join(format!("{}.filtered.xls", args.prefix));
     write_filtered_table(
         &filtered_output,
         &taxa_abundance,
@@ -122,7 +138,11 @@ fn read_all_profiles(
         let profile_path = Path::new(parts[1]);
 
         if !profile_path.exists() {
-            tracing::warn!("Warning: abundance file for sample {} not found: {}", sample_name, profile_path.display());
+            tracing::warn!(
+                "Warning: abundance file for sample {} not found: {}",
+                sample_name,
+                profile_path.display()
+            );
             continue;
         }
 
@@ -164,9 +184,7 @@ fn read_all_profiles(
 
             // extract Sequenced_Reads_Num/Theoretical_Tag_Num (4th column from the end)
             if fields.len() >= 4 {
-                let abundance_value: f64 = fields[fields.len() - 4]
-                    .parse()
-                    .unwrap_or(0.0);
+                let abundance_value: f64 = fields[fields.len() - 4].parse().unwrap_or(0.0);
 
                 // record the abundance value of this taxon in this sample
                 taxa_abundance
@@ -221,9 +239,9 @@ fn write_merged_table(
         let abundance = &taxa_abundance[taxon_id];
 
         // check whether at least one sample contains this taxon
-        let has_data = sample_order.iter().any(|sample| {
-            abundance.samples.get(sample).map_or(false, |&v| v > 0.0)
-        });
+        let has_data = sample_order
+            .iter()
+            .any(|sample| abundance.samples.get(sample).map_or(false, |&v| v > 0.0));
 
         if !has_data {
             continue;
@@ -274,7 +292,11 @@ fn write_filtered_table(
     let mut contamination_taxa: FxHashMap<String, ()> = FxHashMap::default();
     for (taxon_id, abundance) in taxa_abundance.iter() {
         for control_sample in control_set.keys() {
-            if abundance.samples.get(control_sample).map_or(false, |&v| v > 0.0) {
+            if abundance
+                .samples
+                .get(control_sample)
+                .map_or(false, |&v| v > 0.0)
+            {
                 contamination_taxa.insert(taxon_id.clone(), ());
                 break;
             }
@@ -301,9 +323,9 @@ fn write_filtered_table(
         let abundance = &taxa_abundance[taxon_id];
 
         // check whether any filtered sample has data
-        let has_data = filtered_samples.iter().any(|sample| {
-            abundance.samples.get(sample).map_or(false, |&v| v > 0.0)
-        });
+        let has_data = filtered_samples
+            .iter()
+            .any(|sample| abundance.samples.get(sample).map_or(false, |&v| v > 0.0));
 
         if !has_data {
             continue;

@@ -54,9 +54,9 @@ pub struct InspectArgs {
 
 pub fn run(args: InspectArgs) -> Result<()> {
     let mut writer: Box<dyn Write> = match &args.out_file_name {
-        Some(path) => Box::new(BufWriter::new(
-            File::create(path).with_context(|| format!("Failed to create output file: {}", path.display()))?,
-        )),
+        Some(path) => Box::new(BufWriter::new(File::create(path).with_context(|| {
+            format!("Failed to create output file: {}", path.display())
+        })?)),
         None => Box::new(BufWriter::new(std::io::stdout())),
     };
 
@@ -164,9 +164,15 @@ fn inspect_compact(path: &Path, args: &InspectArgs, w: &mut Box<dyn Write>) -> R
         }
         write_compact_examples(w, &gcf_table, &examples)?;
         if header_count.is_some() {
-            writeln!(w, "(run with --full --distinct for per-genome and unique-tag counts)")?;
+            writeln!(
+                w,
+                "(run with --full --distinct for per-genome and unique-tag counts)"
+            )?;
         } else {
-            writeln!(w, "(run with --full to count all tags; add --distinct for unique-tag counts)")?;
+            writeln!(
+                w,
+                "(run with --full to count all tags; add --distinct for unique-tag counts)"
+            )?;
         }
     }
     Ok(())
@@ -191,13 +197,20 @@ fn write_top_genomes_by_count(
     Ok(())
 }
 
-fn write_compact_examples(w: &mut Box<dyn Write>, gcf_table: &[String], examples: &[(u64, u32)]) -> Result<()> {
+fn write_compact_examples(
+    w: &mut Box<dyn Write>,
+    gcf_table: &[String],
+    examples: &[(u64, u32)],
+) -> Result<()> {
     if examples.is_empty() {
         return Ok(());
     }
     writeln!(w, "Example records (tag_hash -> genome):")?;
     for (hash, idx) in examples {
-        let name = gcf_table.get(*idx as usize).map(|s| s.as_str()).unwrap_or("<out-of-range>");
+        let name = gcf_table
+            .get(*idx as usize)
+            .map(|s| s.as_str())
+            .unwrap_or("<out-of-range>");
         writeln!(w, "  {:016x}  {}", hash, name)?;
     }
     Ok(())
@@ -228,7 +241,9 @@ impl StreamKind {
         match self {
             StreamKind::SampleReads => "sample reads (per-read 2bRAD tags)",
             StreamKind::GenomeContig => "reference genome tags, grouped by contig (no positions)",
-            StreamKind::GenomeContigPos => "reference genome tags with positions (id = contig|offset)",
+            StreamKind::GenomeContigPos => {
+                "reference genome tags with positions (id = contig|offset)"
+            }
             StreamKind::GenomeDigest => "per-genome digest (id = gcf|idx|scaffold|pos|..)",
         }
     }
@@ -264,10 +279,18 @@ fn inspect_stream(path: &Path, args: &InspectArgs, w: &mut Box<dyn Write>) -> Re
     // Generic `.iibdb` (not `.pos.iibdb`/`.iibsp`): contig ids have no `|`,
     // digest ids do — decide on the first record.
     let decide = |id: &str| {
-        if id.contains('|') { StreamKind::GenomeDigest } else { StreamKind::GenomeContig }
+        if id.contains('|') {
+            StreamKind::GenomeDigest
+        } else {
+            StreamKind::GenomeContig
+        }
     };
 
-    let mut kind = if id_less { Some(StreamKind::SampleReads) } else { classify_by_name(path) };
+    let mut kind = if id_less {
+        Some(StreamKind::SampleReads)
+    } else {
+        classify_by_name(path)
+    };
     let mut examples: Vec<(u64, String)> = Vec::new();
     let mut buf = String::with_capacity(128);
 
@@ -291,8 +314,12 @@ fn inspect_stream(path: &Path, args: &InspectArgs, w: &mut Box<dyn Write>) -> Re
             }
         }
         let kind = kind.unwrap_or(StreamKind::GenomeContig);
-        writeln!(w, "Format:        Binary record stream — {}{}", kind.describe(),
-            if id_less { " (id-less)" } else { "" })?;
+        writeln!(
+            w,
+            "Format:        Binary record stream — {}{}",
+            kind.describe(),
+            if id_less { " (id-less)" } else { "" }
+        )?;
         writeln!(w, "{:<15}{}", "Total tags:", total)?;
         if args.distinct {
             writeln!(w, "{:<15}{}", "Distinct tags:", distinct.len())?;
@@ -302,7 +329,12 @@ fn inspect_stream(path: &Path, args: &InspectArgs, w: &mut Box<dyn Write>) -> Re
             let mut v: Vec<(&String, &usize)> = groups.iter().collect();
             v.sort_by(|a, b| b.1.cmp(a.1));
             let show = args.top_genomes.min(v.len());
-            writeln!(w, "Top {} {} by tag count:", show, kind.label().to_lowercase())?;
+            writeln!(
+                w,
+                "Top {} {} by tag count:",
+                show,
+                kind.label().to_lowercase()
+            )?;
             for (key, count) in v.into_iter().take(show) {
                 writeln!(w, "  {:<24} {}", key, count)?;
             }
@@ -320,8 +352,12 @@ fn inspect_stream(path: &Path, args: &InspectArgs, w: &mut Box<dyn Write>) -> Re
             }
         }
         let kind = kind.unwrap_or(StreamKind::GenomeContig);
-        writeln!(w, "Format:        Binary record stream — {}{}", kind.describe(),
-            if id_less { " (id-less)" } else { "" })?;
+        writeln!(
+            w,
+            "Format:        Binary record stream — {}{}",
+            kind.describe(),
+            if id_less { " (id-less)" } else { "" }
+        )?;
     }
 
     if !examples.is_empty() {
@@ -338,7 +374,10 @@ fn inspect_stream(path: &Path, args: &InspectArgs, w: &mut Box<dyn Write>) -> Re
         }
     }
     if !args.full {
-        writeln!(w, "(run with --full to count all tags; add --distinct for unique-tag counts)")?;
+        writeln!(
+            w,
+            "(run with --full to count all tags; add --distinct for unique-tag counts)"
+        )?;
     }
     Ok(())
 }

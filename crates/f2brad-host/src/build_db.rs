@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use flate2::read::GzDecoder;
 use tracing;
@@ -38,7 +38,11 @@ pub fn run(args: BuildDbArgs) -> Result<()> {
         enzyme_by_name(&args.enzyme_site).ok_or_else(|| anyhow!("Invalid enzyme name"))?
     };
 
-    tracing::info!("Building host tag DB for {} from {}", enzyme.name, args.tags.display());
+    tracing::info!(
+        "Building host tag DB for {} from {}",
+        enzyme.name,
+        args.tags.display()
+    );
 
     let mask: HashSet<Hash> = if let Some(mask_path) = &args.human_mask {
         tracing::info!("Loading human mask from {}", mask_path.display());
@@ -67,7 +71,10 @@ pub fn run(args: BuildDbArgs) -> Result<()> {
     let mut writer = BufWriter::new(out_file);
 
     // Copy the sites header unchanged.
-    writeln!(writer, "contig\tpos\tstrand\tseq\tcanonical\thash\tgc_frac\tcpg_count\tcpg_island\tunique")?;
+    writeln!(
+        writer,
+        "contig\tpos\tstrand\tseq\tcanonical\thash\tgc_frac\tcpg_count\tcpg_island\tunique"
+    )?;
 
     let mut total = 0usize;
     let mut unique = 0usize;
@@ -153,7 +160,11 @@ mod tests {
 
     fn write_tags(path: &PathBuf, lines: &[&str]) {
         let mut f = File::create(path).unwrap();
-        writeln!(f, "contig\tpos\tstrand\tseq\tcanonical\thash\tgc_frac\tcpg_count\tcpg_island\tunique").unwrap();
+        writeln!(
+            f,
+            "contig\tpos\tstrand\tseq\tcanonical\thash\tgc_frac\tcpg_count\tcpg_island\tunique"
+        )
+        .unwrap();
         for line in lines {
             writeln!(f, "{}", line).unwrap();
         }
@@ -166,12 +177,15 @@ mod tests {
         let mask_path = tmp.join("f2host_build_db_test_mask.txt");
         let out_path = tmp.join("f2host_build_db_test_out.tsv");
 
-        write_tags(&tags_path, &[
-            "c1\t1\t+\tAAAA\tAAAA\t0000000000000001\t0.0000\t0\t0\t1",
-            "c1\t2\t+\tAAAT\tAAAT\t0000000000000002\t0.0000\t0\t0\t0",
-            "c1\t3\t+\tACGT\tACGT\t0000000000000003\t0.0000\t0\t0\t1",
-            "c2\t10\t-\tTGCA\tTGCA\t0000000000000004\t0.0000\t0\t0\t1",
-        ]);
+        write_tags(
+            &tags_path,
+            &[
+                "c1\t1\t+\tAAAA\tAAAA\t0000000000000001\t0.0000\t0\t0\t1",
+                "c1\t2\t+\tAAAT\tAAAT\t0000000000000002\t0.0000\t0\t0\t0",
+                "c1\t3\t+\tACGT\tACGT\t0000000000000003\t0.0000\t0\t0\t1",
+                "c2\t10\t-\tTGCA\tTGCA\t0000000000000004\t0.0000\t0\t0\t1",
+            ],
+        );
         {
             let mut f = File::create(&mask_path).unwrap();
             writeln!(f, "0000000000000003").unwrap();

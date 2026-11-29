@@ -28,7 +28,10 @@ pub fn run(args: DedupDbArgs) -> Result<()> {
         .with_context(|| format!("Failed to open input: {}", args.input.display()))?;
     let gcf_table = reader.gcf_table().to_vec();
 
-    tracing::info!("Pass 1/2: counting tag occurrences in {}", args.input.display());
+    tracing::info!(
+        "Pass 1/2: counting tag occurrences in {}",
+        args.input.display()
+    );
     let mut counts: HashMap<u64, u32> = HashMap::new();
     let mut total_records = 0u64;
     while let Some((hash, _gcf_index)) = reader.next_record()? {
