@@ -111,14 +111,36 @@ pub fn run(args: QuantifyArgs) -> Result<()> {
     let samples = read_sample_list(&args.sample_list)?;
     tracing::info!("{} samples to process", samples.len());
 
-    samples.par_iter().for_each(|(sample_name, sample_data)| {
-        tracing::info!(">>> ({}) Sample analysis started", sample_name);
-        let result = process_sample(sample_name, sample_data, &tag_to_gcfs, &gcf_to_taxonomy, &taxon_theory, enzyme, &args.output_dir, args.g_score_threshold, verbose);
-        match result {
-            Ok(_) => tracing::info!("<<< ({}) Sample analysis completed", sample_name),
-            Err(e) => tracing::error!("!!! ({}) Error: {}", sample_name, e),
-        }
-    });
+    // Process samples in parallel. Errors are collected and reported after all
+    // samples finish: one bad sample neither aborts the batch nor exits 0 — the
+    // command fails if any sample failed (so pipelines and HPC schedulers see it).
+    let failures: Vec<String> = samples
+        .par_iter()
+        .filter_map(|(sample_name, sample_data)| {
+            tracing::info!(">>> ({}) Sample analysis started", sample_name);
+            let result = process_sample(sample_name, sample_data, &tag_to_gcfs, &gcf_to_taxonomy, &taxon_theory, enzyme, &args.output_dir, args.g_score_threshold, verbose);
+            match result {
+                Ok(_) => {
+                    tracing::info!("<<< ({}) Sample analysis completed", sample_name);
+                    None
+                }
+                Err(e) => {
+                    tracing::error!("!!! ({}) Error: {}", sample_name, e);
+                    Some(format!("{}: {}", sample_name, e))
+                }
+            }
+        })
+        .collect();
+
+    if !failures.is_empty() {
+        bail!(
+            "{} of {} samples failed:\n  {}",
+            failures.len(),
+            samples.len(),
+            failures.join("\n  ")
+        );
+    }
+
     tracing::info!("\nAll done!");
     Ok(())
 }

@@ -80,22 +80,38 @@ pub fn run(args: FindGenomeArgs) -> Result<()> {
     let samples = read_sample_list(&args.sample_list)?;
     tracing::info!("{} samples to process", samples.len());
 
-    // Process each sample in parallel.
-    // We collect errors but let other tasks finish.
-    samples.par_iter().for_each(|sample_name| {
-        match process_sample(
-            sample_name,
-            &args.qual_dir,
-            &args.database_dir,
-            &args.output_dir,
-            &gcf_to_classify,
-            args.g_score_threshold,
-            args.gcf_threshold,
-        ) {
-            Ok(_) => {},
-            Err(e) => tracing::error!("Sample {} processing failed: {}", sample_name, e),
-        }
-    });
+    // Process each sample in parallel. Errors are collected and reported after
+    // all samples finish, so one bad sample neither aborts the batch nor gets
+    // silently swallowed — the command exits non-zero if anything failed.
+    let failures: Vec<String> = samples
+        .par_iter()
+        .filter_map(|sample_name| {
+            match process_sample(
+                sample_name,
+                &args.qual_dir,
+                &args.database_dir,
+                &args.output_dir,
+                &gcf_to_classify,
+                args.g_score_threshold,
+                args.gcf_threshold,
+            ) {
+                Ok(_) => None,
+                Err(e) => {
+                    tracing::error!("Sample {} processing failed: {}", sample_name, e);
+                    Some(format!("{}: {}", sample_name, e))
+                }
+            }
+        })
+        .collect();
+
+    if !failures.is_empty() {
+        bail!(
+            "{} of {} samples failed:\n  {}",
+            failures.len(),
+            samples.len(),
+            failures.join("\n  ")
+        );
+    }
 
     tracing::info!("\nAll done!");
     Ok(())

@@ -251,6 +251,11 @@ pub struct ReadMatch {
     pub same_strand: bool,
 }
 
+/// Extract tag-to-locus assignments from one read.
+///
+/// `seq_bytes` must already be uppercase (callers uppercase once per read and
+/// may reuse the buffer for other tag operations); lowercase bases would break
+/// base indexing and reference matching.
 pub fn extract_matches(
     seq_bytes: &[u8],
     qual: Option<&[u8]>,
@@ -259,10 +264,8 @@ pub fn extract_matches(
     max_mismatch: usize,
 ) -> Vec<ReadMatch> {
     let mut matches = Vec::new();
-    // Work on an uppercased copy so that lowercase read bases are handled
-    // consistently with the uppercase host DB.
-    let seq_upper: Vec<u8> = seq_bytes.to_ascii_uppercase();
-    let tags = enzyme.find_all_tags(&seq_upper);
+    let seq_upper = seq_bytes;
+    let tags = enzyme.find_all_tags(seq_upper);
     for (offset, len) in tags {
         let tag_seq = &seq_upper[offset..offset + len];
         let canonical = canonicalize(tag_seq);
@@ -304,9 +307,10 @@ fn process_file(
     while let Some(record) = reader.next() {
         let record = record.with_context(|| format!("Failed to read record from {}", path.display()))?;
         let seq = record.seq();
-        let seq_bytes = seq.as_ref();
+        // Uppercase once per read; extract_matches requires uppercase input.
+        let seq_upper = seq.to_ascii_uppercase();
         let qual = record.qual();
-        for m in extract_matches(seq_bytes, qual, enzyme, db, max_mismatch) {
+        for m in extract_matches(&seq_upper, qual, enzyme, db, max_mismatch) {
             add_match_to_pileup(&m, min_qual, db, pileup);
         }
     }
@@ -329,6 +333,10 @@ fn process_paired(
         .with_context(|| format!("Failed to open reads: {}", path2.display()))?;
 
     let mut n_pairs = 0usize;
+    // Reused across pairs: merge matches by locus, keeping the observation with
+    // the fewest mismatches. This prevents a tag seen on both mates of the same
+    // fragment from being counted twice.
+    let mut merged: HashMap<usize, ReadMatch> = HashMap::new();
     loop {
         let rec1 = reader1.next();
         let rec2 = reader2.next();
@@ -342,13 +350,13 @@ fn process_paired(
                 let seq2 = r2.seq();
                 let qual2 = r2.qual();
 
-                let matches1 = extract_matches(seq1.as_ref(), qual1, enzyme, db, max_mismatch);
-                let matches2 = extract_matches(seq2.as_ref(), qual2, enzyme, db, max_mismatch);
+                // Uppercase once per read; extract_matches requires uppercase input.
+                let seq1_upper = seq1.to_ascii_uppercase();
+                let seq2_upper = seq2.to_ascii_uppercase();
+                let matches1 = extract_matches(&seq1_upper, qual1, enzyme, db, max_mismatch);
+                let matches2 = extract_matches(&seq2_upper, qual2, enzyme, db, max_mismatch);
 
-                // Merge matches by locus, keeping the observation with the
-                // fewest mismatches. This prevents a tag seen on both mates of
-                // the same fragment from being counted twice.
-                let mut merged: HashMap<usize, ReadMatch> = HashMap::new();
+                merged.clear();
                 for m in matches1.into_iter().chain(matches2.into_iter()) {
                     merged
                         .entry(m.locus_idx)
@@ -456,7 +464,11 @@ impl Pileup {
                 let ri = tag_len - 1 - i;
                 (complement(read_tag[ri]), qual.get(ri).copied().unwrap_or(0))
             };
-            if q < min_qual || q == 0 {
+            // `q` is the raw FASTQ ASCII byte (Phred+33); convert before comparing
+            // with the Phred-scale threshold. saturating_sub guards against
+            // malformed quality chars below offset 33.
+            let phred = q.saturating_sub(33);
+            if qual.is_empty() || phred < min_qual {
                 continue;
             }
             if read_base == b'N' || read_base == b'n' {
@@ -471,7 +483,7 @@ impl Pileup {
             }
             self.depth[locus_idx][i] += 1;
             self.counts[locus_idx][i][bidx] += 1;
-            self.qual_sums[locus_idx][i][bidx] += (q - 33).min(93) as usize;
+            self.qual_sums[locus_idx][i][bidx] += phred.min(93) as usize;
         }
     }
 }
@@ -762,6 +774,27 @@ mod tests {
         assert_eq!(pileup.counts[0][1], [1, 0, 0, 0]); // A at ref position 1
         assert_eq!(pileup.counts[0][2], [0, 0, 1, 0]); // G at ref position 2
         assert_eq!(pileup.counts[0][3], [0, 0, 1, 0]); // G at ref position 3
+    }
+
+    #[test]
+    fn min_qual_filters_low_quality_bases() {
+        // Regression test: FASTQ qualities are ASCII Phred+33. Q10 ('+') must be
+        // rejected by -q 20, Q40 ('I') must pass.
+        let mut pileup = Pileup::new(1, 4);
+        let ref_tag = b"ACGT";
+        let read_tag = b"ACGT";
+        let qual = b"I+I+"; // Q40, Q10, Q40, Q10
+        pileup.add_read(ref_tag, read_tag, qual, true, 20, 0, 0);
+        assert_eq!(pileup.depth[0], vec![1, 0, 1, 0]);
+        assert_eq!(pileup.qual_sums[0][0][0], 40);
+        assert_eq!(pileup.qual_sums[0][2][2], 40);
+    }
+
+    #[test]
+    fn fasta_input_without_qualities_contributes_nothing() {
+        let mut pileup = Pileup::new(1, 4);
+        pileup.add_read(b"ACGT", b"ACGT", b"", true, 20, 0, 0);
+        assert_eq!(pileup.depth[0], vec![0, 0, 0, 0]);
     }
 
     #[test]

@@ -110,6 +110,19 @@ fast2bRAD-M pipeline \
   --ko-mapping ko_mapping.tsv
 ```
 
+# With the optional Meta2bMap confidence layer
+fast2bRAD-M pipeline \
+  --mode full \
+  --samples samples.tsv \
+  --taxonomy taxonomy.tsv \
+  --site BcgI \
+  --level species \
+  --outdir results/ \
+  --threads 16 \
+  --confidence yes \
+  --confidence-min-ani 90 \
+  --confidence-warning-ani 98
+
 ---
 
 ## Pipeline Overview
@@ -140,6 +153,9 @@ Raw reads (FASTQ)
       │
       ▼ (optional, requires --ko-mapping)
 [7] predict          →  05_merge/{prefix}.func.xls
+      │
+      ▼ (optional, requires --confidence yes)
+[8] confidence       →  06_confidence/confidence.tsv
 ```
 
 `dedup-db` provides an alternative way to obtain a quantitative database: it converts a qualitative `.iibdb` into a quantitative one by dropping any tag that maps to more than one GCF. This single-GCF database is the format consumed by `f2brad-holo classify`.
@@ -159,6 +175,30 @@ The project provides three command-line binaries:
 ---
 
 ## fast2bRAD-M core
+
+### `confidence`
+
+Add nearest-reference identity, coverage-adjusted estimated ANI, and tag-site
+breadth using Meta2bMap v0.2.0.
+
+```bash
+fast2bRAD-M confidence \
+  -g genome_list.tsv \
+  -l sample_list.tsv \
+  -o confidence_out/ \
+  --minimum-ani 90 \
+  --warning-ani 98 \
+  --min-shared-tags 100 \
+  --min-tags-genome 50 \
+  --gscore 10 \
+  -j 8
+```
+
+The confidence command accepts `sample_id<TAB>reads1[<TAB>reads2]`. It writes
+`confidence.tsv` with estimated ANI, taxonomic and sequence abundance, shared-tag
+counts, effective coverage, breadth, gap statistics, and a
+`pass`/`reduced_ani`/`low_ani` class. Cargo.lock pins the Meta2bMap tag
+`v0.2.0` source snapshot.
 
 ### `extract`
 
