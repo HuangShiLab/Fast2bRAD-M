@@ -547,12 +547,12 @@ fn spawn_reader_thread(
             let mut bytes = 0usize;
             let mut exhausted = false;
 
-            for i in 0..BATCH_SIZE {
+            for record_slot in batch.iter_mut().take(BATCH_SIZE) {
                 match reader.next() {
                     Some(Ok(rec)) => {
                         // [Memory reuse] No new allocation here; reuses the Vec inside batch[i]
-                        batch[i].populate_from(&rec);
-                        bytes += batch[i].seq.len();
+                        record_slot.populate_from(&rec);
+                        bytes += record_slot.seq.len();
                         count += 1;
                         // Stop early on very long records (contigs) to bound
                         // the memory held by the in-flight batches.
@@ -802,6 +802,9 @@ fn extract_reference_genome(
     Ok(())
 }
 
+// The streaming helpers intentionally pass their parallel counters explicitly;
+// introducing a context struct here would obscure the direct producer/consumer path.
+#[allow(clippy::too_many_arguments)]
 fn process_genome_batch(
     batch: &[RawRecord], // changed to slice
     enzyme: &Enzyme,
@@ -1081,6 +1084,7 @@ fn process_shotgun_batch(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_shotgun_pair_batch(
     batch1: &[RawRecord],
     batch2: &[RawRecord],

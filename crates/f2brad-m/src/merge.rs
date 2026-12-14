@@ -4,7 +4,6 @@ use fxhash::FxHashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use tracing;
 
 /// Merge multi-sample abundance tables
 #[derive(Parser, Debug)]
@@ -189,7 +188,7 @@ fn read_all_profiles(
                 // record the abundance value of this taxon in this sample
                 taxa_abundance
                     .entry(taxon_id.clone())
-                    .or_insert_with(TaxonAbundance::default)
+                    .or_default()
                     .samples
                     .insert(sample_name.clone(), abundance_value);
 
@@ -200,11 +199,11 @@ fn read_all_profiles(
     }
 
     // normalization: compute relative abundance (each taxon as a fraction of sample total)
-    for (_taxon_id, abundance) in taxa_abundance.iter_mut() {
+    for abundance in taxa_abundance.values_mut() {
         for (sample_name, value) in abundance.samples.iter_mut() {
             if let Some(&total) = sample_totals.get(sample_name) {
                 if total > 0.0 {
-                    *value = *value / total;
+                    *value /= total;
                 }
             }
         }
@@ -241,7 +240,7 @@ fn write_merged_table(
         // check whether at least one sample contains this taxon
         let has_data = sample_order
             .iter()
-            .any(|sample| abundance.samples.get(sample).map_or(false, |&v| v > 0.0));
+            .any(|sample| abundance.samples.get(sample).is_some_and(|&v| v > 0.0));
 
         if !has_data {
             continue;
@@ -295,7 +294,7 @@ fn write_filtered_table(
             if abundance
                 .samples
                 .get(control_sample)
-                .map_or(false, |&v| v > 0.0)
+                .is_some_and(|&v| v > 0.0)
             {
                 contamination_taxa.insert(taxon_id.clone(), ());
                 break;
@@ -325,7 +324,7 @@ fn write_filtered_table(
         // check whether any filtered sample has data
         let has_data = filtered_samples
             .iter()
-            .any(|sample| abundance.samples.get(sample).map_or(false, |&v| v > 0.0));
+            .any(|sample| abundance.samples.get(sample).is_some_and(|&v| v > 0.0));
 
         if !has_data {
             continue;

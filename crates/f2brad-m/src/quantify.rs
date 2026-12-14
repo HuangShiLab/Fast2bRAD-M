@@ -6,7 +6,6 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tracing;
 
 use f2brad_core::enzymes::{enzyme_by_id, enzyme_by_name};
 use f2brad_core::io_utils;
@@ -236,15 +235,18 @@ fn read_sample_list(list_path: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(samples)
 }
 
+/// Loaded quantification database: tag-to-GCF map, GCF-to-taxonomy map, and taxon theory.
+type QuantificationDatabase = (
+    FxHashMap<u64, Vec<Istr>>,
+    FxHashMap<Istr, Istr>,
+    TaxonTheoryMap,
+);
+
 fn load_database(
     db_file: &Path,
     classify_file: &Path,
     tax_level: &str,
-) -> Result<(
-    FxHashMap<u64, Vec<Istr>>,
-    FxHashMap<Istr, Istr>,
-    TaxonTheoryMap,
-)> {
+) -> Result<QuantificationDatabase> {
     let level_index = get_taxonomy_level_index(tax_level);
 
     // Step 1: Read classify file, intern taxonomy strings
@@ -359,6 +361,7 @@ fn get_taxonomy_level_index(level: &str) -> usize {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_sample(
     sample_name: &str,
     sample_data: &Path,
@@ -484,7 +487,7 @@ fn process_sample(
         )?;
 
         if verbose {
-            let output_name = taxonomy.split('\t').last().unwrap_or("unknown");
+            let output_name = taxonomy.split('\t').next_back().unwrap_or("unknown");
             let detail_dir = sample_dir.join(format!("{}.{}", sample_name, enzyme.name));
             std::fs::create_dir_all(&detail_dir)?;
             let detail_file = detail_dir.join(format!("{}.xls", output_name));

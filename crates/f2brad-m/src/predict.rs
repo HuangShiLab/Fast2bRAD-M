@@ -4,7 +4,6 @@ use fxhash::FxHashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use tracing;
 
 /// Functional abundance prediction: t(species abundance table) * species-to-function matrix = functional abundance table
 #[derive(Parser, Debug, Clone)]
@@ -98,11 +97,11 @@ pub fn run(args: PredictArgs) -> Result<()> {
     }
 
     // Step 3.5: Per-sample normalization — ensure each sample's total functional abundance sums to 1.0
-    for s_idx in 0..n_samples {
-        let total: f64 = func_matrix[s_idx].iter().sum();
+    for sample in &mut func_matrix {
+        let total: f64 = sample.iter().sum();
         if total > 0.0 {
-            for k_idx in 0..n_funcs {
-                func_matrix[s_idx][k_idx] /= total;
+            for value in sample {
+                *value /= total;
             }
         }
     }
@@ -129,8 +128,8 @@ pub fn run(args: PredictArgs) -> Result<()> {
             continue;
         }
         write!(writer, "{}", func_name)?;
-        for s_idx in 0..n_samples {
-            write!(writer, "\t{:.8}", func_matrix[s_idx][f_idx])?;
+        for value in &func_matrix {
+            write!(writer, "\t{:.8}", value[f_idx])?;
         }
         writeln!(writer)?;
         written += 1;
@@ -144,6 +143,9 @@ pub fn run(args: PredictArgs) -> Result<()> {
     Ok(())
 }
 
+/// Loaded abundance table: ordered sample names and species-by-sample values.
+type AbundanceMatrix = (Vec<String>, FxHashMap<String, Vec<f64>>);
+
 /// Load species abundance matrix (merge output .all.xls format).
 ///
 /// File format (optional '#' prefix in header line):
@@ -152,7 +154,7 @@ pub fn run(args: PredictArgs) -> Result<()> {
 ///
 /// Returns: (sample name list, species name -> per-sample abundance values)
 /// Species name is taken from the last taxonomy column (usually Species or Strain).
-fn load_abundance_matrix(path: &Path) -> Result<(Vec<String>, FxHashMap<String, Vec<f64>>)> {
+fn load_abundance_matrix(path: &Path) -> Result<AbundanceMatrix> {
     let file = File::open(path)
         .with_context(|| format!("Cannot open species abundance file: {}", path.display()))?;
     let reader = BufReader::new(file);
@@ -227,7 +229,7 @@ fn load_abundance_matrix(path: &Path) -> Result<(Vec<String>, FxHashMap<String, 
 ///   Escherichia_coli\t2\t8\t0\t...
 ///
 /// Returns: (function name list, species name -> per-function counts)
-fn load_mapping_matrix(path: &Path) -> Result<(Vec<String>, FxHashMap<String, Vec<f64>>)> {
+fn load_mapping_matrix(path: &Path) -> Result<AbundanceMatrix> {
     let file = File::open(path).with_context(|| {
         format!(
             "Cannot open functional mapping matrix file: {}",

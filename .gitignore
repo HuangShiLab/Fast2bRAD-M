@@ -16,3 +16,6 @@ Fast2bM_paper/
 
 # graphify tool output (local analysis cache)
 graphify-out/
+
+# Python bytecode from local integration utilities
+__pycache__/

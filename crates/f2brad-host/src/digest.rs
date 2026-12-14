@@ -149,7 +149,7 @@ pub fn run(args: DigestArgs) -> Result<()> {
     // `max_mismatch` Hamming distance of it. Uses the pigeonhole principle for
     // speed: split the tag into (d+1) parts and only compare tags that share an
     // exact part.
-    let max_mismatch = args.max_mismatch.max(1).min(3);
+    let max_mismatch = args.max_mismatch.clamp(1, 3);
     tracing::info!(
         "Computing uniqueness at Hamming distance <= {}",
         max_mismatch
@@ -349,20 +349,20 @@ fn compute_unique_mask(loci: &[Locus], max_mismatch: usize, threads: usize) -> V
     }
     let len = loci[0].canonical.len();
     let parts = max_mismatch + 1;
-    let part_size = (len + parts - 1) / parts;
+    let part_size = len.div_ceil(parts);
 
     // Build pigeonhole buckets: for each part index and part sequence, store
     // the indices of loci whose canonical tag has that exact part.
     let mut buckets: Vec<HashMap<Vec<u8>, Vec<usize>>> = vec![HashMap::new(); parts];
     for (i, locus) in loci.iter().enumerate() {
-        for p in 0..parts {
+        for (p, bucket) in buckets.iter_mut().enumerate() {
             let start = p * part_size;
             let end = ((p + 1) * part_size).min(len);
             if start >= len {
                 continue;
             }
             let part = locus.canonical[start..end].to_vec();
-            buckets[p].entry(part).or_default().push(i);
+            bucket.entry(part).or_default().push(i);
         }
     }
 
@@ -374,14 +374,14 @@ fn compute_unique_mask(loci: &[Locus], max_mismatch: usize, threads: usize) -> V
         .map(|(i, locus)| {
             let seq = &locus.canonical;
             let mut candidates: Vec<usize> = Vec::new();
-            for p in 0..parts {
+            for (p, bucket) in buckets.iter().enumerate() {
                 let start = p * part_size;
                 let end = ((p + 1) * part_size).min(len);
                 if start >= len {
                     continue;
                 }
                 let part = &seq[start..end];
-                if let Some(idxs) = buckets[p].get(part) {
+                if let Some(idxs) = bucket.get(part) {
                     candidates.extend(idxs.iter().copied());
                 }
             }

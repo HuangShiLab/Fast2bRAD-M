@@ -359,7 +359,7 @@ pub fn open_binary_reader<P: AsRef<Path>>(
     let file = File::open(path).with_context(|| format!("Cannot open file: {}", path.display()))?;
 
     // Gzip: detect by extension
-    if path.extension().map_or(false, |ext| ext == "gz") {
+    if path.extension().is_some_and(|ext| ext == "gz") {
         let reader: Box<dyn Read + Send> = Box::new(BufReader::with_capacity(
             IO_BUFFER_SIZE,
             GzDecoder::new(file),

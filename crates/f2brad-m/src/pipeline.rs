@@ -6,7 +6,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tracing;
 
 use crate::build_qual_db;
 use crate::build_quan_db;
@@ -243,11 +242,7 @@ pub fn run(args: PipelineArgs) -> Result<()> {
     // Step 1: Extract sample tags (Extract Samples) - (non db-only)
     // ======================================================
     if args.mode != "db-only" {
-        let step_num = if args.mode == "sample-only" {
-            "1/5"
-        } else {
-            "1/5"
-        };
+        let step_num = "1/5";
         tracing::info!("\n===== [{}] Extract sample tags (extract) =====", step_num);
         tracing::info!(
             "Concurrency: {} samples in parallel, {} PEAR threads each",
@@ -675,7 +670,7 @@ fn ensure_classify_file(genome_list_path: &Path, output_dir: &Path) -> Result<()
 }
 
 fn extract_gcf_id(filename: &str) -> String {
-    let name = filename.split('/').last().unwrap_or(filename);
+    let name = filename.split('/').next_back().unwrap_or(filename);
     let name_clean = if let Some(pos) = name.find("_genomic") {
         &name[..pos]
     } else {

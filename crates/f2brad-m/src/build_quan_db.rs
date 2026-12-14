@@ -12,7 +12,6 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
-use tracing;
 
 use f2brad_core::enzymes::{enzyme_by_id, enzyme_by_name, Enzyme};
 use f2brad_core::io_utils;
@@ -249,7 +248,7 @@ fn read_genome_list(
             parts[1].split(';').collect()
         } else {
             let mut cols: Vec<&str> = parts[1..].to_vec();
-            if cols.last().map_or(false, |s| io_utils::looks_like_path(s)) {
+            if cols.last().is_some_and(|s| io_utils::looks_like_path(s)) {
                 cols.pop();
             }
             cols
@@ -264,7 +263,7 @@ fn read_genome_list(
 }
 
 fn extract_gcf_id(filename: &str) -> String {
-    let name = filename.split('/').last().unwrap_or(filename);
+    let name = filename.split('/').next_back().unwrap_or(filename);
     let name_clean = if let Some(pos) = name.find("_genomic") {
         &name[..pos]
     } else {
@@ -542,7 +541,7 @@ fn build_database_for_level(
             let mut buf = String::with_capacity(256);
             while let Some(hash) = reader.next_record_reuse(&mut buf)? {
                 // Skip tags already known to be shared across taxa
-                if tag_status.get(&hash).map_or(true, |&v| v == u32::MAX) {
+                if tag_status.get(&hash).is_none_or(|&v| v == u32::MAX) {
                     continue;
                 }
                 let gcf_id = buf.split('|').next().unwrap_or("");
@@ -577,7 +576,7 @@ fn build_database_for_level(
         let mut buf = String::with_capacity(256);
         while let Some(hash) = reader.next_record_reuse(&mut buf)? {
             // Skip tags shared across taxa
-            if tag_status.get(&hash).map_or(true, |&v| v == u32::MAX) {
+            if tag_status.get(&hash).is_none_or(|&v| v == u32::MAX) {
                 continue;
             }
             let gcf_id = buf.split('|').next().unwrap_or("");

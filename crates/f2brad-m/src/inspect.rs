@@ -248,7 +248,7 @@ impl StreamKind {
         }
     }
     /// Grouping key for one record id, or None when records aren't grouped.
-    fn group_key<'a>(self, id: &'a str) -> Option<&'a str> {
+    fn group_key(self, id: &str) -> Option<&str> {
         match self {
             StreamKind::SampleReads => None,
             StreamKind::GenomeContig => Some(id),

@@ -6,7 +6,6 @@ use rayon::prelude::*; // import rayon
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use tracing;
 
 /// Select genomes for quantification based on qualitative results
 #[derive(Parser, Debug)]

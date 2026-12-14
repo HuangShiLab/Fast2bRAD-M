@@ -86,17 +86,17 @@ impl HostTagIndex {
         }
         let tag_len = loci[0].canonical.len();
         let parts = max_mismatch + 1;
-        let part_size = (tag_len + parts - 1) / parts;
+        let part_size = tag_len.div_ceil(parts);
         let mut buckets: Vec<HashMap<Vec<u8>, Vec<usize>>> = vec![HashMap::new(); parts];
         for (i, locus) in loci.iter().enumerate() {
-            for p in 0..parts {
+            for (p, bucket) in buckets.iter_mut().enumerate() {
                 let start = p * part_size;
                 let end = ((p + 1) * part_size).min(tag_len);
                 if start >= tag_len {
                     continue;
                 }
                 let part = locus.canonical[start..end].to_vec();
-                buckets[p].entry(part).or_default().push(i);
+                bucket.entry(part).or_default().push(i);
             }
         }
         Self {
@@ -112,14 +112,14 @@ impl HostTagIndex {
     pub fn find(&self, query: &[u8], max_mismatch: usize) -> Option<(usize, usize)> {
         let parts = max_mismatch + 1;
         let mut candidates: Vec<usize> = Vec::new();
-        for p in 0..parts {
+        for (p, bucket) in self.buckets.iter().enumerate().take(parts) {
             let start = p * self.part_size;
             let end = ((p + 1) * self.part_size).min(self.tag_len);
             if start >= self.tag_len {
                 continue;
             }
             let part = &query[start..end];
-            if let Some(idxs) = self.buckets[p].get(part) {
+            if let Some(idxs) = bucket.get(part) {
                 candidates.extend(idxs.iter().copied());
             }
         }
@@ -129,12 +129,10 @@ impl HostTagIndex {
         let mut best: Option<(usize, usize)> = None;
         for &idx in &candidates {
             let dist = hamming_distance(query, &self.canonical[idx]);
-            if dist <= max_mismatch {
-                if best.is_none() || dist < best.unwrap().1 {
-                    best = Some((idx, dist));
-                    if dist == 0 {
-                        break;
-                    }
+            if dist <= max_mismatch && (best.is_none() || dist < best.unwrap().1) {
+                best = Some((idx, dist));
+                if dist == 0 {
+                    break;
                 }
             }
         }
@@ -160,7 +158,7 @@ pub fn run(args: GenotypeArgs) -> Result<()> {
         )
     })?;
 
-    let max_mismatch = args.max_mismatch.max(1).min(3);
+    let max_mismatch = args.max_mismatch.clamp(1, 3);
 
     tracing::info!("Loading host DB from {}", args.db.display());
     let db = load_host_db(&args.db, max_mismatch)?;
@@ -410,7 +408,7 @@ fn process_paired(
                 let matches2 = extract_matches(&seq2_upper, qual2, enzyme, db, max_mismatch);
 
                 merged.clear();
-                for m in matches1.into_iter().chain(matches2.into_iter()) {
+                for m in matches1.into_iter().chain(matches2) {
                     merged
                         .entry(m.locus_idx)
                         .and_modify(|existing| {
@@ -485,7 +483,7 @@ const BASE_TO_IDX: [usize; 256] = {
     arr
 };
 
-const IDX_TO_BASE: [u8; 4] = [b'A', b'C', b'G', b'T'];
+const IDX_TO_BASE: [u8; 4] = *b"ACGT";
 
 impl Pileup {
     pub fn new(n_loci: usize, tag_len: usize) -> Self {
@@ -497,6 +495,7 @@ impl Pileup {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn add_read(
         &mut self,
         ref_tag: &[u8],
@@ -628,12 +627,12 @@ pub fn write_vcf(path: &PathBuf, loci: &[Locus], pileup: &Pileup, min_depth: usi
         }
         let mut alt_idx = None;
         let mut alt_count = 0usize;
-        for i in 0..4 {
+        for (i, &count) in counts.iter().enumerate() {
             if i == ref_idx {
                 continue;
             }
-            if counts[i] > alt_count {
-                alt_count = counts[i];
+            if count > alt_count {
+                alt_count = count;
                 alt_idx = Some(i);
             }
         }
@@ -679,7 +678,7 @@ pub fn write_vcf(path: &PathBuf, loci: &[Locus], pileup: &Pileup, min_depth: usi
 
         writeln!(
             writer,
-            "{}\t{}\t.\t{}\t{}\t.\tPASS\t.\tGT:GL:PL:DP:AD\t{}:{}:{}:{}:{}",
+            "{}\t{}\t.\t{}\t{}\t.\tPASS\t.\tGT:GL:PL:DP:AD\t{}:{}:{}:{}:{},{}",
             locus.contig,
             genomic_pos + 1, // VCF is 1-based
             ref_base as char,
@@ -688,7 +687,8 @@ pub fn write_vcf(path: &PathBuf, loci: &[Locus], pileup: &Pileup, min_depth: usi
             gl_str,
             pl_str,
             depth,
-            format!("{},{}", ad_ref, ad_alt)
+            ad_ref,
+            ad_alt
         )?;
     }
 
@@ -723,12 +723,12 @@ pub fn write_bimbam(
             // Pick the strongest non-REF allele as A2.
             let mut alt_idx = None;
             let mut alt_count = 0usize;
-            for i in 0..4 {
+            for (i, &count) in counts.iter().enumerate() {
                 if i == ref_idx {
                     continue;
                 }
-                if counts[i] > alt_count {
-                    alt_count = counts[i];
+                if count > alt_count {
+                    alt_count = count;
                     alt_idx = Some(i);
                 }
             }
@@ -822,9 +822,9 @@ fn genotype_likelihoods(
 fn phred_scale(gl: &[f64; 3]) -> [i32; 3] {
     let max = gl.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
     let mut pl = [0i32; 3];
-    for i in 0..3 {
-        let diff = (gl[i] - max) * -10.0;
-        pl[i] = diff.clamp(0.0, 999.0) as i32;
+    for (idx, pl_slot) in pl.iter_mut().enumerate() {
+        let diff = (gl[idx] - max) * -10.0;
+        *pl_slot = diff.clamp(0.0, 999.0) as i32;
     }
     pl
 }
@@ -832,9 +832,9 @@ fn phred_scale(gl: &[f64; 3]) -> [i32; 3] {
 fn best_genotype(gl: &[f64; 3]) -> usize {
     let mut best = 0usize;
     let mut best_val = gl[0];
-    for i in 1..3 {
-        if gl[i] > best_val {
-            best_val = gl[i];
+    for (i, &value) in gl.iter().enumerate().skip(1) {
+        if value > best_val {
+            best_val = value;
             best = i;
         }
     }

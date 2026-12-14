@@ -87,7 +87,7 @@ pub fn run(args: CrossArgs) -> Result<()> {
     let human_tags = load_human_tags(&args.human_tags)?;
     tracing::info!("Loaded {} human tags", human_tags.len());
 
-    let max_mismatch = args.max_mismatch.max(1).min(3);
+    let max_mismatch = args.max_mismatch.clamp(1, 3);
     tracing::info!(
         "Building human tag index for Hamming distance <= {}",
         max_mismatch
@@ -415,17 +415,17 @@ impl HumanTagIndex {
     fn new(tags: &[HumanTag], max_mismatch: usize) -> Self {
         let tag_len = tags[0].canonical.len();
         let parts = max_mismatch + 1;
-        let part_size = (tag_len + parts - 1) / parts;
+        let part_size = tag_len.div_ceil(parts);
         let mut buckets: Vec<HashMap<Vec<u8>, Vec<usize>>> = vec![HashMap::new(); parts];
         for (i, tag) in tags.iter().enumerate() {
-            for p in 0..parts {
+            for (p, bucket) in buckets.iter_mut().enumerate() {
                 let start = p * part_size;
                 let end = ((p + 1) * part_size).min(tag_len);
                 if start >= tag_len {
                     continue;
                 }
                 let part = tag.canonical[start..end].to_vec();
-                buckets[p].entry(part).or_default().push(i);
+                bucket.entry(part).or_default().push(i);
             }
         }
         Self {
@@ -444,14 +444,14 @@ impl HumanTagIndex {
         // Try exact match first.
         let parts = max_mismatch + 1;
         let mut candidates: Vec<usize> = Vec::new();
-        for p in 0..parts {
+        for (p, bucket) in self.buckets.iter().enumerate().take(parts) {
             let start = p * self.part_size;
             let end = ((p + 1) * self.part_size).min(self.tag_len);
             if start >= self.tag_len {
                 continue;
             }
             let part = &query[start..end];
-            if let Some(idxs) = self.buckets[p].get(part) {
+            if let Some(idxs) = bucket.get(part) {
                 candidates.extend(idxs.iter().copied());
             }
         }
@@ -462,12 +462,10 @@ impl HumanTagIndex {
         let mut best: Option<(usize, Hash)> = None;
         for &idx in &candidates {
             let dist = hamming_distance(query, &self.canonical[idx]);
-            if dist <= max_mismatch {
-                if best.is_none() || dist < best.unwrap().0 {
-                    best = Some((dist, self.hashes[idx]));
-                    if dist == 0 {
-                        break;
-                    }
+            if dist <= max_mismatch && (best.is_none() || dist < best.unwrap().0) {
+                best = Some((dist, self.hashes[idx]));
+                if dist == 0 {
+                    break;
                 }
             }
         }

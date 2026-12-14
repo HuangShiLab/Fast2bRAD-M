@@ -37,7 +37,7 @@ pub fn run(args: DedupDbArgs) -> Result<()> {
     while let Some((hash, _gcf_index)) = reader.next_record()? {
         *counts.entry(hash).or_insert(0) += 1;
         total_records += 1;
-        if total_records % 100_000_000 == 0 {
+        if total_records.is_multiple_of(100_000_000) {
             tracing::info!("  {} records counted", total_records);
         }
     }
@@ -69,7 +69,7 @@ pub fn run(args: DedupDbArgs) -> Result<()> {
         if counts.get(&hash).copied().unwrap_or(0) == 1 {
             writer.write_record(hash, gcf_index)?;
             written += 1;
-            if written % 100_000_000 == 0 {
+            if written.is_multiple_of(100_000_000) {
                 tracing::info!("  {} unique records written", written);
             }
         }

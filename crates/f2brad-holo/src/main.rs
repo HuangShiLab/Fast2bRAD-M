@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -11,7 +11,6 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use needletail::parse_fastx_file;
 use rayon::prelude::*;
-use tracing;
 
 use f2brad_core::enzymes::{enzyme_by_id, enzyme_by_name, Enzyme};
 use f2brad_core::extract::Hash;
@@ -147,7 +146,7 @@ mod classify {
             )
         })?;
 
-        let max_mismatch = args.host_max_mismatch.max(1).min(3);
+        let max_mismatch = args.host_max_mismatch.clamp(1, 3);
 
         tracing::info!("Loading host DB from {}", args.host_db.display());
         let host_db = Arc::new(load_host_db(&args.host_db, max_mismatch)?);
@@ -300,7 +299,7 @@ mod classify {
         r2: Option<PathBuf>,
     }
 
-    fn parse_sample_list(path: &PathBuf) -> Result<Vec<SampleEntry>> {
+    fn parse_sample_list(path: &Path) -> Result<Vec<SampleEntry>> {
         let file = File::open(path)
             .with_context(|| format!("Failed to open sample list: {}", path.display()))?;
         let reader = BufReader::new(file);
@@ -321,15 +320,16 @@ mod classify {
             samples.push(SampleEntry {
                 name: parts[0].to_string(),
                 r1: PathBuf::from(parts[1]),
-                r2: parts.get(2).map(|s| PathBuf::from(s)),
+                r2: parts.get(2).map(PathBuf::from),
             });
         }
         Ok(samples)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn process_one_sample(
         sample_name: &str,
-        r1: &PathBuf,
+        r1: &Path,
         r2: Option<&PathBuf>,
         enzyme: &Enzyme,
         host_db: &HostDb,
@@ -343,7 +343,7 @@ mod classify {
         min_depth: usize,
         taxonomy_level: &str,
         output_iibsp: bool,
-        output_dir: &PathBuf,
+        output_dir: &Path,
     ) -> Result<()> {
         let mut stats = ClassifyStats::default();
         let mut pileup = Pileup::new(host_db.loci.len(), host_db.loci[0].canonical.len());
@@ -490,10 +490,10 @@ mod classify {
     /// from tag hash to the GCF index/indices carrying that tag. Using `u32`
     /// indices instead of cloned strings keeps memory usage and load time low.
     /// Records whose GCF string is in `exclude_gcfs` are skipped.
-    fn load_microbe_db(
-        path: &PathBuf,
-        exclude_gcfs: &HashSet<String>,
-    ) -> Result<(Vec<String>, HashMap<Hash, Vec<u32>>)> {
+    /// Loaded microbial tag index: ordered GCF names plus hash-to-GCF indices.
+    type MicrobeTagIndex = (Vec<String>, HashMap<Hash, Vec<u32>>);
+
+    fn load_microbe_db(path: &Path, exclude_gcfs: &HashSet<String>) -> Result<MicrobeTagIndex> {
         let mut reader = open_compact_reader(path)?;
         let gcf_table: Vec<String> = reader.gcf_table().to_vec();
         let excluded_indices: HashSet<u32> = gcf_table
@@ -521,7 +521,7 @@ mod classify {
 
     /// Load a microbial mask file: one canonical sequence per line. Convert each
     /// sequence to the canonical hash used by the microbial database.
-    fn load_microbe_mask(path: &PathBuf) -> Result<HashSet<Hash>> {
+    fn load_microbe_mask(path: &Path) -> Result<HashSet<Hash>> {
         use f2brad_core::extract::canonical_hash;
         let file = File::open(path)
             .with_context(|| format!("Failed to open microbe mask: {}", path.display()))?;
@@ -552,7 +552,7 @@ mod classify {
     }
 
     /// Load GCF -> taxonomy mapping from the compressed classify file.
-    fn load_taxonomy(path: &PathBuf) -> Result<HashMap<String, Vec<String>>> {
+    fn load_taxonomy(path: &Path) -> Result<HashMap<String, Vec<String>>> {
         let file = File::open(path)
             .with_context(|| format!("Failed to open taxonomy file: {}", path.display()))?;
         let reader = BufReader::new(GzDecoder::new(file));
@@ -570,8 +570,9 @@ mod classify {
         Ok(taxonomy)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn classify_single(
-        path: &PathBuf,
+        path: &Path,
         enzyme: &f2brad_core::enzymes::Enzyme,
         host_db: &HostDb,
         gcf_table: &[String],
@@ -634,9 +635,10 @@ mod classify {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn classify_paired(
-        path1: &PathBuf,
-        path2: &PathBuf,
+        path1: &Path,
+        path2: &Path,
         enzyme: &f2brad_core::enzymes::Enzyme,
         host_db: &HostDb,
         gcf_table: &[String],
@@ -748,6 +750,7 @@ mod classify {
         is_microbe: bool,
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn classify_fragment(
         seq: &[u8], // must be uppercase; callers uppercase once per read
         qual: Option<&[u8]>,
@@ -794,7 +797,7 @@ mod classify {
         for (offset, len) in tags {
             let tag_seq = &seq[offset..offset + len];
             let hash = canonical_hash(tag_seq);
-            if microbe_mask.map_or(false, |m| m.contains(&hash)) {
+            if microbe_mask.is_some_and(|m| m.contains(&hash)) {
                 continue;
             }
             if let Some(gcfs) = hash_to_gcfs.get(&hash) {
@@ -833,11 +836,7 @@ mod classify {
         }
     }
 
-    fn write_count_table(
-        path: &PathBuf,
-        label: &str,
-        counts: &HashMap<String, usize>,
-    ) -> Result<()> {
+    fn write_count_table(path: &Path, label: &str, counts: &HashMap<String, usize>) -> Result<()> {
         let file = File::create(path)
             .with_context(|| format!("Failed to create count table: {}", path.display()))?;
         let mut writer = BufWriter::new(file);

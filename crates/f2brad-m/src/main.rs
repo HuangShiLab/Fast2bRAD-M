@@ -12,7 +12,6 @@ mod quantify;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use f2brad_core::extract::ExtractArgs;
-use tracing_subscriber;
 
 use tikv_jemallocator::Jemalloc;
 
@@ -31,6 +30,7 @@ struct Cli {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 enum Commands {
     /// In-silico restriction digestion: extract 2bRAD tags from sequences at enzyme sites
     Extract(ExtractArgs),
