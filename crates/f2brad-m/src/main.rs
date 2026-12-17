@@ -59,7 +59,7 @@ enum Commands {
     /// One-command pipeline: extract → build-db → quantify → merge → predict
     Pipeline(pipeline::PipelineArgs),
 
-    /// Meta2bMap confidence layer: nearest-reference identity, ANI, and tag-site breadth
+    /// meta2bmap confidence layer: nearest-reference identity, ANI, and tag-site breadth
     Confidence(confidence::ConfidenceArgs),
 }
 

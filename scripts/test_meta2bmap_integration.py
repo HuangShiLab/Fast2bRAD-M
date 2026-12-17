@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic end-to-end test for the integrated Meta2bMap confidence layer."""
+"""Deterministic end-to-end test for the integrated meta2bmap confidence layer."""
 
 from __future__ import annotations
 

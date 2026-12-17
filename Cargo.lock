@@ -821,7 +821,7 @@ dependencies = [
 [[package]]
 name = "meta2bmap"
 version = "0.2.1"
-source = "git+https://github.com/HuangShiLab/Meta2bMap.git?tag=v0.2.1#1902301b6b38fe23814c581385095d2b99723810"
+source = "git+https://github.com/HuangShiLab/meta2bmap.git?tag=v0.2.1#1902301b6b38fe23814c581385095d2b99723810"
 dependencies = [
  "aho-corasick",
  "anyhow",

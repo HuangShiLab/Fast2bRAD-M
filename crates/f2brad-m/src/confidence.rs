@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Add Meta2bMap nearest-reference/ANI confidence to Fast2bRAD-M output.
+/// Add meta2bmap nearest-reference/ANI confidence to Fast2bRAD-M output.
 #[derive(Parser, Debug)]
 pub struct ConfidenceArgs {
     /// Reference genome list (TSV: genome_id<TAB>fasta_path, or one path per line)
@@ -21,15 +21,15 @@ pub struct ConfidenceArgs {
     #[arg(long = "outdir", alias = "od", short = 'o')]
     pub outdir: PathBuf,
 
-    /// Restriction enzyme used by Meta2bMap
+    /// Restriction enzyme used by meta2bmap
     #[arg(long = "enzyme", short = 'e', default_value = "BcgI")]
     pub enzyme: String,
 
-    /// Number of threads for Meta2bMap extraction/profiling
+    /// Number of threads for meta2bmap extraction/profiling
     #[arg(short = 'j', long = "threads", default_value_t = 1)]
     pub threads: usize,
 
-    /// Minimum adjusted ANI for a Meta2bMap call
+    /// Minimum adjusted ANI for a meta2bmap call
     #[arg(long = "minimum-ani", default_value_t = 90.0)]
     pub minimum_ani: f64,
 
@@ -49,7 +49,7 @@ pub struct ConfidenceArgs {
     #[arg(long = "min-tags-genome", default_value_t = 50)]
     pub min_tags_genome: usize,
 
-    /// Meta2bMap G-score threshold
+    /// meta2bmap G-score threshold
     #[arg(long = "gscore", default_value_t = 10.0)]
     pub gscore: f64,
 
@@ -216,7 +216,7 @@ fn normalize_sample_list(input: &Path, work_dir: &Path) -> Result<NormalizedList
             .to_string();
         if !seen_stems.insert(stem.clone()) {
             bail!(
-                "Duplicate Meta2bMap sample source stem '{}' produced by {}",
+                "Duplicate meta2bmap sample source stem '{}' produced by {}",
                 stem,
                 first_path.display()
             );
@@ -289,7 +289,7 @@ fn normalize_genome_list(input: &Path, work_dir: &Path) -> Result<PathBuf> {
     let mut paths = Vec::new();
     for (line_no, line) in lines.iter().enumerate() {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        // Meta2bMap v0.2.0's genome-list loader treats each record as a path. Convert
+        // meta2bmap v0.2.0's genome-list loader treats each record as a path. Convert
         // Fast's common genome_id<TAB>fasta form into that narrow contract here.
         // Pick the last column that looks like a sequence-file path so that lists
         // with taxonomy columns in the middle (or trailing metadata) still work.
@@ -324,7 +324,7 @@ fn normalize_genome_list(input: &Path, work_dir: &Path) -> Result<PathBuf> {
 
 fn parse_profile_report(path: &Path) -> Result<Vec<ConfidenceCall>> {
     let file = File::open(path)
-        .with_context(|| format!("Failed to open Meta2bMap profile {}", path.display()))?;
+        .with_context(|| format!("Failed to open meta2bmap profile {}", path.display()))?;
     let mut calls = Vec::new();
     let mut in_table = false;
     for (line_no, line) in BufReader::new(file).lines().enumerate() {
@@ -546,12 +546,12 @@ fn prepare_and_extract(args: &ConfidenceArgs) -> Result<()> {
         max_ram: None,
         no_tag_seqs: false,
     };
-    meta2bmap::extract::extract(extract_args).context("Meta2bMap extraction failed")?;
+    meta2bmap::extract::extract(extract_args).context("meta2bmap extraction failed")?;
     let db_file = db_dir.join(format!("{output_stem}.syldb"));
     let sample_file = db_dir.join(format!("{output_stem}.sylsp"));
     if !db_file.exists() || !sample_file.exists() {
         bail!(
-            "Meta2bMap extraction did not produce expected files {} and {}",
+            "meta2bmap extraction did not produce expected files {} and {}",
             db_file.display(),
             sample_file.display()
         );
@@ -580,7 +580,7 @@ fn finish_profile(args: &ConfidenceArgs) -> Result<()> {
         no_error_correction: false,
         allow_enzyme_mismatch: false,
         out_file_name: Some(profile_report.to_string_lossy().into_owned()),
-        // Meta2bMap writes the abundance matrix to log_path (falling back to the
+        // meta2bmap writes the abundance matrix to log_path (falling back to the
         // process working directory) — pin it to the profile dir so no stray
         // abundance_matrix.tsv appears in the caller's cwd.
         log_path: Some(result_dir.to_string_lossy().into_owned()),
@@ -592,7 +592,7 @@ fn finish_profile(args: &ConfidenceArgs) -> Result<()> {
         min_tags_genome: args.min_tags_genome,
         reassign_protection: false,
     };
-    meta2bmap::contain::profile(profile_args).context("Meta2bMap confidence profiling failed")?;
+    meta2bmap::contain::profile(profile_args).context("meta2bmap confidence profiling failed")?;
     let calls = parse_profile_report(&profile_report)?;
     let output = args.outdir.join("confidence.tsv");
     let count = write_canonical_output(
@@ -657,7 +657,7 @@ mod tests {
 
     fn report() -> String {
         [
-            "Meta2bMap noise",
+            "meta2bmap noise",
             "Genome composition:",
             "Genome_ID Sample_ID ANI(%) Tax_Abund(%) Seq_Abund(%) Common_Tags Total_Tags Eff_cov Breadth GapCV MaxGap%",
             "----------------------------------------",

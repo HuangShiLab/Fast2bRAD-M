@@ -121,8 +121,8 @@ pub struct PipelineArgs {
     #[arg(long = "ko-mapping")]
     pub ko_mapping: Option<PathBuf>,
 
-    // --- Meta2bMap confidence layer options ---
-    /// Add Meta2bMap nearest-reference/ANI confidence (yes/no)
+    // --- meta2bmap confidence layer options ---
+    /// Add meta2bmap nearest-reference/ANI confidence (yes/no)
     #[arg(long = "confidence", default_value = "no")]
     pub confidence: String,
     /// Minimum adjusted ANI for confidence calls
@@ -131,7 +131,7 @@ pub struct PipelineArgs {
     /// ANI at or above which a confidence call is marked pass
     #[arg(long = "confidence-warning-ani", default_value_t = 98.0)]
     pub confidence_warning_ani: f64,
-    /// Maximum Meta2bMap Hamming mismatch (0 or 1)
+    /// Maximum meta2bmap Hamming mismatch (0 or 1)
     #[arg(long = "confidence-mismatch", default_value_t = 0)]
     pub confidence_mismatch: usize,
     /// Minimum shared tags for confidence calls
@@ -140,7 +140,7 @@ pub struct PipelineArgs {
     /// Minimum matched tags for confidence calls
     #[arg(long = "confidence-min-tags-genome", default_value_t = 50)]
     pub confidence_min_tags_genome: usize,
-    /// Meta2bMap G-score threshold
+    /// meta2bmap G-score threshold
     #[arg(long = "confidence-gscore", default_value_t = 10.0)]
     pub confidence_gscore: f64,
 }
@@ -553,8 +553,8 @@ pub fn run(args: PipelineArgs) -> Result<()> {
         }
     }
 
-    // Optional Meta2bMap confidence/reference layer. It runs as a child stage so the
-    // Meta2bMap rayon pool cannot conflict with the pipeline's global pool.
+    // Optional meta2bmap confidence/reference layer. It runs as a child stage so the
+    // meta2bmap rayon pool cannot conflict with the pipeline's global pool.
     if args.confidence.eq_ignore_ascii_case("yes") {
         if args.mode == "db-only" {
             bail!("--confidence yes requires sample mode; db-only has no reads");
@@ -573,7 +573,7 @@ pub fn run(args: PipelineArgs) -> Result<()> {
         if resume && done.exists() {
             tracing::info!("resume=on: skipping confidence layer (already done)");
         } else {
-            tracing::info!("\n===== Optional: Meta2bMap confidence/reference layer =====");
+            tracing::info!("\n===== Optional: meta2bmap confidence/reference layer =====");
             let exe = std::env::current_exe().context("Failed to locate fast2bRAD-M executable")?;
             let status = std::process::Command::new(exe)
                 .arg("confidence")

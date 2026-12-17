@@ -1,8 +1,8 @@
-# Meta2bMap confidence integration
+# meta2bmap confidence integration
 
 ## Scope
 
-This branch integrates Meta2bMap v0.2.0 as the confidence/reference layer of
+This branch integrates meta2bmap v0.2.0 as the confidence/reference layer of
 Fast2bRAD-M. The primary Fast2bRAD-M abundance workflow is unchanged unless
 `--confidence yes` is requested. The layer adds nearest-reference identity,
 coverage-adjusted estimated ANI, taxonomic/sequence abundance, shared-tag counts,
@@ -10,12 +10,12 @@ effective coverage, tag-site breadth, and a simple confidence class.
 
 ## Design
 
-- The dependency is pinned to upstream `Meta2bMap` tag `v0.2.0` and recorded in
+- The dependency is pinned to upstream `meta2bmap` tag `v0.2.0` and recorded in
   `Cargo.lock`.
 - `fast2bRAD-M confidence` is a direct user-facing command.
 - The pipeline launches the confidence command as two internal child stages
   (`extract`, then `profile`) to avoid conflicting global Rayon thread pools.
-- Inputs are normalized from Fast-style lists to Meta2bMap's current v0.2.0
+- Inputs are normalized from Fast-style lists to meta2bmap's current v0.2.0
   contracts.
 - Output is `confidence.tsv`, one row per sample/reference call.
 - Confidence classes are:
@@ -46,12 +46,12 @@ when all synthetic references are present together.
 - Keep the large-panel defaults (`--min-shared-tags 100`,
   `--min-tags-genome 50`, `--gscore 10`) unless working with a deliberately
   small panel.
-- Meta2bMap warnings are evidence, not absent calls; retain no-call/unresolved
+- meta2bmap warnings are evidence, not absent calls; retain no-call/unresolved
   semantics in downstream scoring.
 - Current v0.2.0 extraction does not preserve a caller-provided two-column
   genome ID, so reference IDs are derived from the FASTA stem. The bridge keeps
   this behavior explicit rather than silently renaming records.
-- Meta2bMap v0.2.0 derives sample source from the first dot-delimited component
+- meta2bmap v0.2.0 derives sample source from the first dot-delimited component
   of the input filename. When an alias or filename contains dots, users should
   supply underscore-safe symlink names or use unique file stems; the integration
   test run uses this convention.
