@@ -179,7 +179,7 @@ The project provides three command-line binaries:
 ### `confidence`
 
 Add nearest-reference identity, coverage-adjusted estimated ANI, and tag-site
-breadth using meta2bmap v0.2.0.
+breadth using meta2bmap v0.2.1.
 
 ```bash
 fast2bRAD-M confidence \
@@ -198,7 +198,7 @@ The confidence command accepts `sample_id<TAB>reads1[<TAB>reads2]`. It writes
 `confidence.tsv` with estimated ANI, taxonomic and sequence abundance, shared-tag
 counts, effective coverage, breadth, gap statistics, and a
 `pass`/`reduced_ani`/`low_ani` class. Cargo.lock pins the meta2bmap tag
-`v0.2.0` source snapshot.
+`v0.2.1` source snapshot.
 
 ### `extract`
 

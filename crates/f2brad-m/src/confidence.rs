@@ -289,7 +289,7 @@ fn normalize_genome_list(input: &Path, work_dir: &Path) -> Result<PathBuf> {
     let mut paths = Vec::new();
     for (line_no, line) in lines.iter().enumerate() {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        // meta2bmap v0.2.0's genome-list loader treats each record as a path. Convert
+        // meta2bmap v0.2.1's genome-list loader treats each record as a path. Convert
         // Fast's common genome_id<TAB>fasta form into that narrow contract here.
         // Pick the last column that looks like a sequence-file path so that lists
         // with taxonomy columns in the middle (or trailing metadata) still work.

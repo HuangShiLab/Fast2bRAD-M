@@ -2,7 +2,7 @@
 
 ## Scope
 
-This branch integrates meta2bmap v0.2.0 as the confidence/reference layer of
+This branch integrates meta2bmap v0.2.1 as the confidence/reference layer of
 Fast2bRAD-M. The primary Fast2bRAD-M abundance workflow is unchanged unless
 `--confidence yes` is requested. The layer adds nearest-reference identity,
 coverage-adjusted estimated ANI, taxonomic/sequence abundance, shared-tag counts,
@@ -10,12 +10,12 @@ effective coverage, tag-site breadth, and a simple confidence class.
 
 ## Design
 
-- The dependency is pinned to upstream `meta2bmap` tag `v0.2.0` and recorded in
+- The dependency is pinned to upstream `meta2bmap` tag `v0.2.1` and recorded in
   `Cargo.lock`.
 - `fast2bRAD-M confidence` is a direct user-facing command.
 - The pipeline launches the confidence command as two internal child stages
   (`extract`, then `profile`) to avoid conflicting global Rayon thread pools.
-- Inputs are normalized from Fast-style lists to meta2bmap's current v0.2.0
+- Inputs are normalized from Fast-style lists to meta2bmap's current v0.2.1
   contracts.
 - Output is `confidence.tsv`, one row per sample/reference call.
 - Confidence classes are:
@@ -48,10 +48,10 @@ when all synthetic references are present together.
   small panel.
 - meta2bmap warnings are evidence, not absent calls; retain no-call/unresolved
   semantics in downstream scoring.
-- Current v0.2.0 extraction does not preserve a caller-provided two-column
+- Current v0.2.1 extraction does not preserve a caller-provided two-column
   genome ID, so reference IDs are derived from the FASTA stem. The bridge keeps
   this behavior explicit rather than silently renaming records.
-- meta2bmap v0.2.0 derives sample source from the first dot-delimited component
+- meta2bmap v0.2.1 derives sample source from the first dot-delimited component
   of the input filename. When an alias or filename contains dots, users should
   supply underscore-safe symlink names or use unique file stems; the integration
   test run uses this convention.
